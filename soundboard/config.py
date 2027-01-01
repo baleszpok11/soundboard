@@ -191,6 +191,12 @@ def prepare_config(config):
     config.setdefault("tts_voice", None)
     config.setdefault("tts_rate", None)
     config.setdefault("mic_effect", "none")
+    # Voice name -> the hotkey that switches to it.
+    voice_hotkeys = config.get("voice_hotkeys")
+    if not isinstance(voice_hotkeys, dict):
+        voice_hotkeys = {}
+    config["voice_hotkeys"] = {name: key for name, key in voice_hotkeys.items()
+                               if isinstance(key, str) and key}
     # Mic cleanup. The gate is off by default - one set too high eats the
     # start of words, and that is not a surprise to hand anyone. The
     # high-pass is on: below its corner there is nothing a voice needs,

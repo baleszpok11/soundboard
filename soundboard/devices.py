@@ -675,6 +675,7 @@ class DeviceMixin:
         self.audio_engine.stop_fade_s = self._stop_fade_seconds()
         self.audio_engine.start(input_device, output_device, monitor_device)
         self.audio_engine.set_monitor_muted(not self.config.get("hear_self", True))
+        self._update_hear_voice_status()
         self._update_device_warnings()
 
     def _update_device_warnings(self):

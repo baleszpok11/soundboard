@@ -180,6 +180,12 @@ virtual audio cable.
   the first window, so no tap ever crosses an edge. It is the one effect
   whose slider is not a wet mix - pitch_semitones() maps it to semitones
   either side of no shift, and the label says st instead of %
+- Live voices: Deep, High and Radio are entries in MIC_EFFECTS built from
+  the same shifter and band-pass as Pitch and Telephone. config
+  "voice_hotkeys" maps a voice name to its key. "Hear yourself" copies
+  the processed mic through _VoiceTap to the monitor callback; it is
+  taken before mute, so a voice can be tried unheard, and is never saved,
+  because a mic on the speakers at launch is feedback
 - Ducking: _Ducker in audio_engine.py drops the mic while anything is in
   _active_sounds, applied in _on_output only - the monitor callback
   carries clips alone, so what reaches the cable ducks and what you hear

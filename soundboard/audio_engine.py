@@ -71,10 +71,16 @@ DUCK_MUTE_DB = 40  # the top of the control is a real mute, not 40 dB down
 STREAM_TIMEOUT_S = 2.0  # a running stream with no callbacks for this long is treated as lost
 # Live mic effects. Only what can be done a block at a time belongs here;
 # anything that needs the whole clip stays in dsp.py and the editor.
-MIC_EFFECTS = ("none", "telephone", "robot", "drive", "pitch")
+MIC_EFFECTS = ("none", "deep", "high", "radio", "telephone", "robot", "drive", "pitch")
+# The effects that shift pitch, and the ones that need scipy's filters.
+PITCH_EFFECTS = ("deep", "high", "pitch")
+FILTER_EFFECTS = ("telephone", "radio")
 # Pitch: the slider's 0 to 1 spans this either way, with the middle at no
 # shift, so one control does up and down.
 MIC_PITCH_SEMITONES = 12.0
+# Deep and High go one way only, and not as far: past this a voice stops
+# being understood, which is what the full Pitch range is there for.
+MIC_PRESET_SEMITONES = 8.0
 # The shifter's grain. Long enough that a voice keeps its body, short
 # enough that the delay it adds is not something to talk over: a tap is
 # read up to this far behind the input.
@@ -96,6 +102,12 @@ MIC_PHONE_BAND_HZ = (300.0, 3000.0)
 # one second leaves the sine continuous.
 MIC_ROBOT_HZ = 80.0
 MIC_DRIVE_DB = 18.0
+MIC_RADIO_DRIVE_DB = 15.0
+MIC_RADIO_LEVEL = 0.6  # the drive squares the voice off, which is louder
+# Hearing yourself: what is held back so the monitor does not run dry
+# between two output blocks, and where a backlog is cut.
+VOICE_TAP_TARGET_FRAMES = 2 * BLOCK_SIZE
+VOICE_TAP_MAX_FRAMES = 6 * BLOCK_SIZE
 REPLAY_S = 30  # how much of the mic the replay buffer holds
 RECORD_MAX_S = 180  # a forgotten recording stops here instead of filling memory
 RECORD_MIN_S = 0.2  # shorter than this is a mis-click, not a clip
@@ -105,11 +117,16 @@ TEST_TONE_LEVEL = 0.4
 TEST_TONE_FADE_S = 0.05
 
 
-def pitch_semitones(amount):
-    """The mic effect slider as semitones: the middle is no shift, each
-    end is MIC_PITCH_SEMITONES away from it. One control covers both
-    directions, which is what the picker's single slider can offer."""
-    return (min(1.0, max(0.0, amount)) * 2.0 - 1.0) * MIC_PITCH_SEMITONES
+def pitch_semitones(amount, name="pitch"):
+    """The mic effect slider as semitones. For Pitch the middle is no
+    shift and each end is MIC_PITCH_SEMITONES away from it, so one
+    control covers both directions. Deep and High start at no shift."""
+    amount = min(1.0, max(0.0, amount))
+    if name == "deep":
+        return -amount * MIC_PRESET_SEMITONES
+    if name == "high":
+        return amount * MIC_PRESET_SEMITONES
+    return (amount * 2.0 - 1.0) * MIC_PITCH_SEMITONES
 
 
 def duck_depth(amount_db):
@@ -561,7 +578,7 @@ class _MicEffectChain:
         if self.idle:
             return block
         target = 0.0 if self.name == "none" else self.amount
-        if self.name == "pitch":
+        if self.name in PITCH_EFFECTS:
             # The slider is semitones here, not a wet mix: half a shifted
             # voice under the unshifted one is two people talking.
             target = 1.0
@@ -588,18 +605,24 @@ class _MicEffectChain:
     def _wet(self, block):
         if self._active == "telephone":
             return self._telephone(block)
+        if self._active == "radio":
+            driven = np.tanh(self._telephone(block) * 10 ** (MIC_RADIO_DRIVE_DB / 20))
+            return (driven * MIC_RADIO_LEVEL).astype(np.float32)
         if self._active == "robot":
             return self._robot(block)
         if self._active == "drive":
             return np.tanh(block * 10 ** (MIC_DRIVE_DB / 20)).astype(np.float32)
-        if self._active == "pitch":
+        if self._active in PITCH_EFFECTS:
             return self._pitch_shift(block)
         return block
 
     def _pitch_shift(self, block):
         if self._pitch is None:
             self._pitch = _PitchShifter()
-        self._pitch.semitones = pitch_semitones(self.amount)
+        # While this one fades out the amount already belongs to the
+        # next effect, so only an effect still chosen reads it.
+        if self.name == self._active:
+            self._pitch.semitones = pitch_semitones(self.amount, self._active)
         return self._pitch.process(block)
 
     def _telephone(self, block):
@@ -627,6 +650,41 @@ class _MicEffectChain:
         t = (self._phase + np.arange(frames, dtype=np.float32)) / SAMPLE_RATE
         self._phase = (self._phase + frames) % SAMPLE_RATE
         return (block * np.sin(2 * np.pi * MIC_ROBOT_HZ * t, dtype=np.float32)[:, None])
+
+
+class _VoiceTap:
+    """The processed mic on its way to the monitor. The output stream
+    fills it and the monitor stream empties it, on two clocks, so it
+    holds a small cushion and reads slightly fast or slow to keep it."""
+
+    def __init__(self):
+        self.clear()
+
+    def clear(self):
+        self._data = None
+        self._ready = False
+
+    def push(self, block):
+        if self._data is None or self._data.shape[1] != block.shape[1]:
+            self._data = block.copy()
+        else:
+            self._data = np.concatenate([self._data, block])[-VOICE_TAP_MAX_FRAMES:]
+
+    def pull(self, frames, channels):
+        held = 0 if self._data is None else len(self._data)
+        target = VOICE_TAP_TARGET_FRAMES + frames
+        if not self._ready:
+            self._ready = held >= target
+        need = frames
+        if held < target:
+            need -= max(1, frames // 200)
+        elif held > target + BLOCK_SIZE:
+            need += max(1, frames // 200)
+        if not self._ready or held < need:
+            self._ready = False
+            return np.zeros((frames, channels), dtype=np.float32)
+        raw, self._data = self._data[:need], self._data[need:]
+        return _match_channels(_resample(raw, need, frames), channels)
 
 
 class AudioEngine:
@@ -679,6 +737,9 @@ class AudioEngine:
         # board does until the setting is switched on.
         self.stop_fade_s = 0.0
         self.mic_effects = _MicEffectChain()
+        # Whether the mic, effects included, also plays on the monitor.
+        self.hear_voice = False
+        self._voice_tap = _VoiceTap()
         self.mic_cleanup = _MicCleanup()
         self._ducker = _Ducker()
         self._output_limiter = _Limiter()
@@ -777,6 +838,7 @@ class AudioEngine:
             self._reset_mic_cushion()
             self._active_sounds = []
             self._active_sounds_monitor = []
+            self._voice_tap.clear()
             self.dropouts = 0
             self.input_peak = 0.0
             self.output_peak = 0.0
@@ -926,13 +988,18 @@ class AudioEngine:
     def set_mic_effect(self, name, amount):
         """Change the live mic effect. Takes the lock so the callback
         never reads a half-applied change."""
-        if name == "telephone":
-            # The one effect that filters. Import scipy here, on the
+        if name in FILTER_EFFECTS:
+            # These filter. Import scipy here, on the
             # thread that picked it, rather than leaving the callback to
             # do it between two blocks.
             scipy_signal()
         with self._lock:
             self.mic_effects.set(name, amount)
+
+    def set_hear_voice(self, on):
+        with self._lock:
+            self.hear_voice = on
+            self._voice_tap.clear()
 
     def _keep_for_replay(self, block):
         """Caller holds the lock. A device swap changes the channel count
@@ -1043,6 +1110,10 @@ class AudioEngine:
             # shaped means gating the effect's own tail.
             mixed = self.mic_cleanup.process(mixed)
             mixed = self.mic_effects.process(mixed)
+            # Taken before mute and push-to-talk, so a voice can be tried
+            # out without anyone in the call hearing it.
+            if self.hear_voice and self.monitor_stream is not None:
+                self._voice_tap.push(mixed * self.mic_gain)
             # Ramp gain changes over the block so muting doesn't click.
             target = self.mic_gain if self.mic_enabled else 0.0
             if target != self._mic_level:
@@ -1077,6 +1148,8 @@ class AudioEngine:
             mixed = self._mix_sounds("_active_sounds_monitor", frames, self.monitor_channels,
                                      self.monitor_gain,
                                      report_ends=self.output_stream is None)
+            if self.hear_voice:
+                mixed += self._voice_tap.pull(frames, self.monitor_channels) * self.monitor_gain
         outdata[:] = self._monitor_limiter.process(mixed)
         self._report_ends()
 

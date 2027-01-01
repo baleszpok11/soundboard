@@ -839,6 +839,61 @@ auto_push_to_talk.settings = {
 }
 
 
+def live_voices(board):
+    """The voice menu, the key that switches to a voice, and hearing
+    yourself."""
+    app = board.app
+    board.open_tab("Settings")
+    yield
+    app.settings_scroll._parent_canvas.yview_moveto(0.35)
+    yield
+    board.shot("live-voices")
+    for widget in (app.voice_hotkey_button, app.hear_voice_checkbox, app.mic_effect_slider):
+        board.expect_visible(widget, f"{type(widget).__name__} on the voice row")
+        right = widget.winfo_rootx() + widget.winfo_width()
+        edge = app.settings_panel.winfo_rootx() + app.settings_panel.winfo_width()
+        board.check(right <= edge, f"a voice control ends at {right}, past {edge}")
+    board.check(app.config["voice_hotkeys"] == {"deep": "<ctrl>+<f9>", "none": "<ctrl>+<f8>"},
+                f"the config kept bad voice keys: {app.config['voice_hotkeys']}")
+    board.check(app.hotkey_listener is not None, "no hotkeys were registered")
+
+    def press(name):
+        app._toggle_voice_from_hotkey(name)
+
+    press("deep")
+    yield
+    board.check(app.config["mic_effect"] == "deep", "the key did not switch to Deep")
+    board.check(app.mic_effect_var.get() == "Deep", "the menu did not follow the key")
+    board.check(app.audio_engine.mic_effects.name == "deep", "the engine did not follow the key")
+    board.check(app.mic_effect_label.cget("text") == "-6st",
+                f"Deep at 70% reads {app.mic_effect_label.cget('text')}")
+    board.check("<f9>" in app.voice_hotkey_button.cget("text"),
+                "the button does not show the chosen voice's key")
+    press("deep")
+    yield
+    board.check(app.config["mic_effect"] == "none", "a second press did not go back to normal")
+    board.check(app._hotkey_owner("<ctrl>+<f9>", skip=None) == "Deep voice",
+                "a voice key is not seen as taken")
+    from soundboard.audio_engine import MIC_EFFECTS
+    board.check(app._hotkey_owner("<ctrl>+<f9>", skip=MIC_EFFECTS[1]) is None,
+                "a voice's own key is refused to it")
+
+    app.hear_voice_checkbox.select()
+    app._on_toggle_hear_voice()
+    yield
+    board.shot("hear-yourself")
+    board.expect_visible(app.hear_voice_status, "the note under Hear yourself")
+    app.hear_voice_checkbox.deselect()
+    app._on_toggle_hear_voice()
+    yield
+    board.expect_hidden(app.hear_voice_status, "the note under Hear yourself")
+
+
+live_voices.geometry = "640x480+60+60"
+live_voices.settings = {"voice_hotkeys": {"deep": "<ctrl>+<f9>", "none": "<ctrl>+<f8>",
+                                          "high": 7, "radio": ""}}
+
+
 def settings_reach_the_bottom(board):
     """Every row of the settings panel can be scrolled into view (#170).
 
@@ -884,5 +939,6 @@ SCENARIOS = {
     "monitor_device_choice": monitor_device_choice,
     "monitor_volume": monitor_volume,
     "auto_push_to_talk": auto_push_to_talk,
+    "live_voices": live_voices,
     "settings_reach_the_bottom": settings_reach_the_bottom,
 }
