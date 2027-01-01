@@ -37,7 +37,9 @@ jobs:
             artifact: soundboard-windows
           - os: macos-latest
             artifact: soundboard-macos
-          - os: ubuntu-latest
+          # Not ubuntu-latest: a Linux build needs at least the glibc it was
+          # built against, so a newer runner drops older distros.
+          - os: ubuntu-24.04
             artifact: soundboard-linux
     runs-on: ${{ matrix.os }}
     steps:
