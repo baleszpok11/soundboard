@@ -17,7 +17,9 @@ concurrency:
 
 jobs:
   scenarios:
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: PortAudio on 26.04 fails to initialise when no
+    # PulseAudio server is running, and the runner has none.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
