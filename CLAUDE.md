@@ -50,6 +50,19 @@ virtual audio cable.
   the main thread before starting pynput (pynput reads it on its listener
   thread, which current macOS kills the process for). Missing Input
   Monitoring/Accessibility permission is detected and shown as a warning
+- Hotkey text: parse_hotkey() is the one reader. A mouse button is a part
+  of our own (MOUSE_PARTS), not pynput's, whose names differ per platform
+  and which reports every extra button on macOS as "middle".
+  HotkeyListener starts the mouse listener only while a hotkey uses a
+  button, since on Windows it is a hook every mouse movement goes through.
+  Switching profile calls rebind() instead of restarting the listener: the
+  key that switched is still down, and a new listener would take its
+  auto-repeat for a press and miss the modifiers held with it. The listener
+  never suppresses, so every hotkey passes through to the focused app
+- Board keys: config "board_hotkeys" maps a BOARD_ACTIONS name to its key.
+  A profile switch from a key is ignored while dialog_open(), because Tk
+  runs callbacks under a message box and the answer would then apply to
+  another profile
 - Startup: scipy.signal is over half the app's import time, and pulls in
   scipy.stats and scipy.interpolate with it, while nothing that draws the
   window filters anything. It is imported on first use through
