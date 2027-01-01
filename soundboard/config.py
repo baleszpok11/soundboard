@@ -241,6 +241,8 @@ def prepare_config(config):
     config.setdefault("remote_control", False)
     config.setdefault("remote_port", REMOTE_PORT)
     config.setdefault("check_for_updates", True)
+    # Each person's own Freesound API key; None until they paste one.
+    config.setdefault("freesound_key", None)
     # "system", "light" or "dark"; "system" follows the OS on
     # Windows and macOS and falls back to light elsewhere.
     config.setdefault("appearance", "system")

@@ -67,6 +67,9 @@ together, from one virtual microphone.
 - **Download** tab: grab audio from YouTube, TikTok, Instagram and other
   sites (via yt-dlp) as MP3, straight into your board, with progress,
   cancel, and optional start/end times
+- **Freesound search** in the same tab: find a Creative Commons sound,
+  preview it in your headphones and add it in one click. Its licence and
+  author stay with it, including in a board you share
 - **Speak** tab: type a line and send it through the soundboard in a
   voice the system already has, and keep it as a clip if it's worth a
   hotkey (offline, no paid service)
@@ -389,6 +392,18 @@ button on the Soundboard tab, so the board itself keeps the window.
   source site's terms of service. The tab shows the built-in downloader's
   version. Sites change often, so if downloads start failing, get the
   latest release (or run `pip install -U yt-dlp` when running from source).
+- **Search Freesound** (Download tab): needs your own API key, which is
+  free. Click "Get a key", sign in to Freesound, fill in the form and
+  paste what it lists under "Client secret/Api key". The key is kept in
+  `soundboard_config.json` and sent only to Freesound's search, so leave
+  that file out of anything you share; board files and bundles never
+  contain it. Preview plays to your monitor device, not to the call, and
+  covers the first few minutes of a long recording. Add downloads
+  Freesound's high quality MP3 version. Each result shows its licence:
+  CC0 asks for nothing, CC BY asks you to credit the author, and CC BY-NC
+  also rules out commercial use. Right-click the sound on your board and
+  choose Credit... for a line ready to paste. Freesound's API itself is
+  free for non-commercial use only.
 - **Sound Editor tab:** pick a sound (or browse for any file), drag the
   Start/End sliders to trim it (at least 0.05 s is kept), adjust Bass
   (-36 to +36 dB), click Preview to listen (Stop ends the preview), then

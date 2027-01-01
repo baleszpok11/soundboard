@@ -894,6 +894,200 @@ live_voices.settings = {"voice_hotkeys": {"deep": "<ctrl>+<f9>", "none": "<ctrl>
                                           "high": 7, "radio": ""}}
 
 
+class _FakeFreesound:
+    """Freesound on a loopback port: one search answer, and one MP3 that
+    is both the preview and what a result's link downloads."""
+
+    LICENSE = "http://creativecommons.org/licenses/by/4.0/"
+
+    def __init__(self):
+        import io
+        import numpy as np
+        import soundfile as sf
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        buffer = io.BytesIO()
+        tone = 0.2 * np.sin(np.arange(44100 * 2) / 20.0)
+        sf.write(buffer, tone, 44100, format="MP3")
+        mp3, seen = buffer.getvalue(), []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                self._answer(False)
+
+            def do_GET(self):
+                self._answer(True)
+
+            def _answer(self, body):
+                seen.append((self.path, self.headers.get("Authorization")))
+                status, kind, data = 200, "audio/mpeg", mp3
+                if self.path.startswith("/search/"):
+                    kind = "application/json"
+                    if self.headers.get("Authorization") != "Token goodkey":
+                        status, data = 401, b'{"detail": "Invalid token"}'
+                    else:
+                        data = json.dumps(fake.page("page=2" in self.path)).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                if body:
+                    self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
+        fake = self
+        self.seen = seen
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def page(self, last):
+        sounds = [{"id": n, "name": f"Door slam {n}.wav", "username": "someone",
+                   "license": self.LICENSE, "duration": 2.0,
+                   "url": f"{self.url}/sounds/{n}.mp3",
+                   "previews": {"preview-lq-mp3": f"{self.url}/previews/{n}.mp3"}}
+                  for n in (range(16, 18) if last else range(1, 16))]
+        # A sound with no licence cannot be credited, so it is not offered.
+        sounds.append({**sounds[0], "name": "Unlicensed", "license": None})
+        return {"count": 17, "next": None if last else "more", "results": sounds}
+
+
+def freesound_search(board):
+    """Paste a key, search, preview, add, and keep the credit: on the
+    row, through an edit, and through both export formats."""
+    import os
+    import tempfile
+    import time
+    import types
+    from soundboard import board_file, bundle, config, editor_tab, freesound
+    from soundboard.freesound_panel import FREESOUND_PREVIEW_KEY
+    app, engine = board.app, board.app.audio_engine
+    fake = _FakeFreesound()
+    freesound.SEARCH_URL = fake.url + "/search/"
+
+    def until(ready, label, seconds=20):
+        deadline = time.monotonic() + seconds
+        while not ready() and time.monotonic() < deadline:
+            yield
+        board.check(ready(), f"timed out waiting for {label}")
+
+    status = lambda: app.freesound_status.cget("text")
+    board.open_tab("Download")
+    yield
+    board.shot("freesound-no-key")
+    board.expect_visible(app.freesound_key_entry, "the key entry on a board with no key")
+    board.expect_hidden(app.freesound_entry, "the search box with no key")
+
+    app.freesound_key_entry.insert(0, "badkey")
+    app._save_freesound_key()
+    yield
+    board.expect_visible(app.freesound_entry, "the search box once there is a key")
+    board.expect_hidden(app.freesound_key_entry, "the key entry once there is a key")
+    app.freesound_entry.insert(0, "door slam")
+    app._start_freesound_search()
+    yield from until(lambda: "API key" in status(), "a refused key to be reported")
+
+    app._show_freesound_key()
+    app.freesound_key_entry.insert(0, " goodkey ")
+    app._save_freesound_key()
+    app._start_freesound_search()
+    yield from until(lambda: app._freesound_rows, "search results")
+    yield
+    board.shot("freesound-results")
+    board.check(len(app._freesound_rows) == 15,
+                f"{len(app._freesound_rows)} results shown, expected the 15 with a licence")
+    for widget in _descendants(app.freesound_results):
+        if isinstance(widget, (ctk.CTkButton, ctk.CTkLabel)):
+            board.expect_fits(widget, _labelled(widget, type(widget).__name__))
+    shown = " ".join(_labelled(w, "") for w in _descendants(app._freesound_rows[0]["frame"])
+                     if isinstance(w, ctk.CTkLabel))
+    board.check("CC BY 4.0, by someone" in shown, f"a result does not show its licence: {shown}")
+    app._turn_freesound_page(1)
+    yield from until(lambda: len(app._freesound_rows) == 2, "the second page")
+    board.check(app.freesound_next_button.cget("state") == "disabled",
+                "the last page offers another one")
+    app._turn_freesound_page(-1)
+    yield from until(lambda: len(app._freesound_rows) == 15, "the first page again")
+
+    row = app._freesound_rows[0]
+    engine.output_stream = types.SimpleNamespace(active=True)
+    engine.monitor_stream = types.SimpleNamespace(active=True)
+    try:
+        row["preview"].invoke()
+        yield from until(lambda: FREESOUND_PREVIEW_KEY in engine.active_keys(), "the preview to play")
+        board.check(not any(s.key == FREESOUND_PREVIEW_KEY for s in engine._active_sounds),
+                    "a search preview went down the cable")
+        row["preview"].invoke()
+        yield
+        board.check(FREESOUND_PREVIEW_KEY not in engine.active_keys(), "Stop left the preview playing")
+        board.check(row["preview"].cget("text") == "Preview", "the button still says Stop")
+    finally:
+        engine.stop_all()
+        engine.output_stream = engine.monitor_stream = None
+    board.check(all(auth is None for path, auth in fake.seen if not path.startswith("/search/")),
+                "the API key was sent with something other than a search")
+
+    before = len(app.sounds)
+    app.download_url_entry.insert(0, "https://example.com/typed")
+    row["add"].invoke()
+    board.check(not app._begin_download("https://example.com"), "two downloads ran at once")
+    yield from until(lambda: len(app.sounds) > before, "the result to join the board", 40)
+    board.check(row["add"].cget("text") == "Added", f"the row says {row['add'].cget('text')!r}")
+    board.check(app.download_url_entry.get() == "https://example.com/typed",
+                "adding a result cleared the link being typed")
+    sound = app.sounds[-1]
+    wanted = {"url": f"{fake.url}/sounds/1.mp3", "title": "Door slam 1",
+              "author": "someone", "license": fake.LICENSE}
+    board.check(sound["name"] == "Door slam 1", f"it joined the board as {sound['name']!r}")
+    board.check(sound.get("source") == wanted, f"the credit kept is {sound.get('source')}")
+    board.open_tab("Soundboard")
+    app.search_entry.insert(0, "Door")
+    app._on_search()
+    yield
+    board.shot("freesound-on-the-board")
+    meta = app._row_pool[0]["meta"].cget("text")
+    board.check("CC BY 4.0" in meta, f"the row does not show the licence: {meta}")
+    anchor = types.SimpleNamespace(x_root=0, y_root=0)
+    _menu_entry(board, lambda: app._show_sound_menu(anchor, len(app.sounds) - 1), "Credit...")
+    credit = board.dialogs[-1][2] if board.dialogs else ""
+    board.check(f'"Door slam 1" by someone ({wanted["url"]}), CC BY 4.0' in credit,
+                f"Credit... said {credit!r}")
+    with open(config.CONFIG_PATH) as handle:
+        saved = json.load(handle)
+    board.check(saved["profiles"][0]["sounds"][-1].get("source") == wanted,
+                "the credit did not reach the config file")
+
+    # An edit owes the same credit, but must not be shared as the link.
+    app._load_editor_file(config.resolve_sound_path(sound["path"]), "Door slam 1")
+    real = editor_tab.ctk.CTkInputDialog
+    editor_tab.ctk.CTkInputDialog = lambda **k: types.SimpleNamespace(get_input=lambda: "slam edit")
+    try:
+        app._on_editor_save()
+    finally:
+        editor_tab.ctk.CTkInputDialog = real
+    yield
+    edit = app.sounds[-1]
+    board.check(edit["name"] == "slam edit" and edit["source"]["license"] == fake.LICENSE
+                and "url" not in edit["source"], f"an edit's credit is {edit.get('source')}")
+    board.check((freesound.full_credit(edit["source"]) or "").endswith(", edited"),
+                "an edit's credit does not say it was changed")
+
+    data, skipped, _ = board_file.build([app.profile])
+    shared = board_file.parse(board_file.dumps(data))[0]["sounds"]
+    board.check([s["source"] for s in shared] == [wanted], f"a board file carried {shared}")
+    board.check(("Default", "slam edit") in skipped, "a board file offered an edit as its original")
+    pack = os.path.join(tempfile.mkdtemp(), "board.sbpack")
+    bundle.write(pack, [app.profile], config.resolve_sound_path)
+    packed = [s.get("source") for s in bundle.read(pack)[0]["sounds"]]
+    board.check(packed[-2:] == [wanted, edit["source"]], f"a bundle carried {packed[-2:]}")
+    fake.server.shutdown()
+
+
+# Narrow, where a result's name and its buttons compete for the row.
+freesound_search.geometry = "640x480+60+60"
+
+
 def settings_reach_the_bottom(board):
     """Every row of the settings panel can be scrolled into view (#170).
 
@@ -940,5 +1134,6 @@ SCENARIOS = {
     "monitor_volume": monitor_volume,
     "auto_push_to_talk": auto_push_to_talk,
     "live_voices": live_voices,
+    "freesound_search": freesound_search,
     "settings_reach_the_bottom": settings_reach_the_bottom,
 }

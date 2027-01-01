@@ -43,6 +43,12 @@ class BundleError(ValueError):
     """The file isn't a bundle, or is one this version can't read."""
 
 
+def keeps_source(source):
+    """Whether a clip's source says anything worth carrying: a link, or
+    the licence of a clip that was edited and so has no link."""
+    return isinstance(source, dict) and bool(source.get("url") or source.get("license"))
+
+
 def _arcname(path, taken):
     """A name inside the zip: the clip's own filename, made unique
     across the bundle without letting it name a folder."""
@@ -86,7 +92,7 @@ def build(profiles, resolve):
             entry["files"] = files
             # Carried when it exists, so a bundle can be re-exported as a
             # .sbboard without losing where the clip came from.
-            if sound.get("source", {}).get("url"):
+            if keeps_source(sound.get("source")):
                 entry["source"] = dict(sound["source"])
             sounds.append(entry)
         exported.append({"name": profile["name"], "sounds": sounds})
@@ -118,7 +124,7 @@ def _clean_entry(entry, names):
     clean = {key: entry[key] for key in SHARED_KEYS if key in entry}
     clean["files"] = files
     source = entry.get("source")
-    if isinstance(source, dict) and source.get("url"):
+    if keeps_source(source):
         clean["source"] = dict(source)
     return clean
 

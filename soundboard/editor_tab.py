@@ -32,6 +32,7 @@ from .config import (
     sound_paths,
     unique_path,
 )
+from .freesound import edited_source
 from .theme import (
     COLOR_BG,
     COLOR_BORDER,
@@ -127,7 +128,7 @@ def speed_for_semitones(semitones):
 
 class EditorMixin:
     """Sound Editor tab. Expects `config` and `audio_engine` from
-    Soundboard, and `_add_sound_entry` from SoundListMixin."""
+    Soundboard, and `_find_sound`/`_add_sound_entry` from SoundListMixin."""
 
     def _build_editor_tab(self, parent):
         top = ctk.CTkFrame(parent, fg_color=COLOR_SURFACE)
@@ -838,5 +839,6 @@ class EditorMixin:
         except Exception as e:
             error(self.root, "Save error", str(e))
             return
-        self._add_sound_entry(name, os.path.basename(dest))
+        original = self._find_sound(self.editor_path) or {}
+        self._add_sound_entry(name, os.path.basename(dest), edited_source(original.get("source")))
         info(self.root, "Saved", f"Saved and added to your board as '{name}'.")
