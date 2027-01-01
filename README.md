@@ -42,8 +42,9 @@ together, from one virtual microphone.
 - Level meters under both device pickers, plus a "Test" button that sends
   a tone to the output, so you can see your routing works without asking
   someone if they can hear you
-- Voice effects on the live microphone (telephone, robot, drive) with an
-  amount slider, so what others hear can be changed while you talk
+- Voices for the live microphone (deep, high, radio, telephone, robot,
+  drive, pitch) with an amount slider, a hotkey for each, and a switch to
+  hear yourself, so what others hear can be changed while you talk
 - "Hear soundboard" toggle plays clips on your own speakers/headphones
   too — turning it off doesn't affect what others hear through the
   virtual cable, and the device it uses can be chosen
@@ -255,9 +256,20 @@ button on the Soundboard tab, so the board itself keeps the window.
   than taking the monitor away.
 - **Hear soundboard:** when checked, clips also play on the monitor
   device above (by default your speakers/headphones) so you know what's
-  being triggered. Only clips are sent there, not your mic. If the
+  being triggered. Your mic isn't sent there unless **Hear yourself** is
+  on. If the
   virtual mic output is itself the monitor device (e.g. no virtual cable
   installed), you'll hear the main mix regardless of this setting.
+- **Voice:** changes your live microphone for everyone listening. The
+  slider is how strong the effect is; for Deep, High and Pitch it's how
+  far your voice is shifted, in semitones. **Set voice key** gives the
+  voice showing in the menu a hotkey: press it to switch to that voice,
+  press it again to go back to normal. Pick None first to set a key that
+  always goes back to normal.
+- **Hear yourself:** plays your processed voice on the monitor device so
+  you can check how it sounds, a moment late. It works while you're muted,
+  so you can try a voice before the call hears it. Wear headphones, since
+  speakers would feed back. It's always off when the app starts.
 - **Duck under clips:** off until you switch it on, in the Mic row of the
   settings. While any clip is playing your microphone drops by the amount
   on the slider and comes back when the clip ends, ramped so your voice

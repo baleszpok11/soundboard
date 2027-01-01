@@ -11,6 +11,7 @@ from .audio_engine import (
     GATE_MAX_DB,
     GATE_MIN_DB,
     MIC_EFFECTS,
+    PITCH_EFFECTS,
     REPLAY_S,
     duck_depth,
     pitch_semitones,
@@ -79,30 +80,46 @@ class MicHotkeyMixin:
         self.replay_hotkey_button.grid(row=2, column=1, sticky="w", padx=8, pady=(6, 0))
         if self.config.get("replay_buffer", True):
             self.replay_checkbox.select()
-        effects = ctk.CTkFrame(box, fg_color="transparent")
-        effects.grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        ctk.CTkLabel(effects, text="Voice:", text_color=COLOR_TEXT).pack(side="left")
+        # Wraps, because the key and the switch do not fit beside the
+        # slider at the window's minimum width.
+        box.grid_columnconfigure(1, weight=1)
+        effects = FlowRow(box, fg_color="transparent")
+        effects.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        voice = ctk.CTkFrame(effects, fg_color="transparent")
+        ctk.CTkLabel(voice, text="Voice:", text_color=COLOR_TEXT).pack(side="left")
         self.mic_effect_var = ctk.StringVar(value=self._mic_effect_label(self.config["mic_effect"]))
         ctk.CTkOptionMenu(
-            effects, variable=self.mic_effect_var, width=120,
+            voice, variable=self.mic_effect_var, width=120,
             values=[name.capitalize() for name in MIC_EFFECTS],
             command=self._on_mic_effect_change,
             fg_color=COLOR_ROW, text_color=COLOR_TEXT,
         ).pack(side="left", padx=(6, 0))
         self.mic_effect_slider = ctk.CTkSlider(
-            effects, from_=0, to=100, number_of_steps=100, width=120,
+            voice, from_=0, to=100, number_of_steps=100, width=120,
             command=self._on_mic_effect_amount,
         )
         self.mic_effect_slider.set(self.config["mic_effect_amount"])
         self.mic_effect_slider.pack(side="left", padx=(8, 0))
         self.mic_effect_label = ctk.CTkLabel(
-            effects, text=f"{self.config['mic_effect_amount']}%", width=42,
+            voice, text=f"{self.config['mic_effect_amount']}%", width=42,
             font=font("small"), text_color=COLOR_TEXT_DIM,
         )
         self.mic_effect_label.pack(side="left")
+        effects.add(voice)
+        self.voice_hotkey_button = effects.add(ctk.CTkButton(
+            effects, text="", command=self.set_voice_hotkey, **button))
+        # Not saved: it is for checking a voice, and a mic that comes up
+        # on the speakers at launch is feedback.
+        self.hear_voice_checkbox = effects.add(ctk.CTkCheckBox(
+            effects, text="Hear yourself", command=self._on_toggle_hear_voice, **checkbox))
+        self.hear_voice_status = wrap_to_width(ctk.CTkLabel(
+            box, text="", text_color=COLOR_TEXT_DIM, font=font("small"),
+            justify="left", anchor="w"))
+        self.hear_voice_status.grid(row=4, column=0, columnspan=2, sticky="ew")
+        self.hear_voice_status.grid_remove()
         self._update_mic_effect_label()
         duck = ctk.CTkFrame(box, fg_color="transparent")
-        duck.grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        duck.grid(row=5, column=0, columnspan=2, sticky="w", pady=(6, 0))
         self.duck_checkbox = ctk.CTkCheckBox(
             duck, text="Duck under clips", command=self._on_toggle_duck, **checkbox)
         if self.config.get("duck_mic"):
@@ -119,7 +136,7 @@ class MicHotkeyMixin:
             duck, text="", width=52, font=font("small"), text_color=COLOR_TEXT_DIM)
         self.duck_label.pack(side="left")
         clean = ctk.CTkFrame(box, fg_color="transparent")
-        clean.grid(row=5, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        clean.grid(row=6, column=0, columnspan=2, sticky="w", pady=(6, 0))
         self.gate_checkbox = ctk.CTkCheckBox(
             clean, text="Noise gate", command=self._on_toggle_gate, **checkbox)
         if self.config.get("noise_gate"):
@@ -142,7 +159,7 @@ class MicHotkeyMixin:
         self.highpass_checkbox.pack(side="left", padx=(12, 0))
 
         self.mic_status = ctk.CTkLabel(box, text="", text_color=COLOR_TEXT_DIM, anchor="w")
-        self.mic_status.grid(row=6, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        self.mic_status.grid(row=7, column=0, columnspan=2, sticky="w", pady=(4, 0))
         if self.config["mic_muted"]:
             self.mute_checkbox.select()
         if self.config["push_to_talk"]:
@@ -165,6 +182,58 @@ class MicHotkeyMixin:
         self._update_mic_effect_label()
         self._apply_mic_effect()
 
+    def set_voice_hotkey(self):
+        """A key for the voice showing in the menu, None included."""
+        name = self.config["mic_effect"]
+        if name not in MIC_EFFECTS:
+            name = "none"
+        # The constant itself: _hotkey_owner compares owners by identity.
+        owner = MIC_EFFECTS[MIC_EFFECTS.index(name)]
+        keys = self.config["voice_hotkeys"]
+        hotkey = self._ask_hotkey(
+            f"{self._voice_title(name)} hotkey", keys.get(name), owner=owner)
+        if hotkey is None:
+            return
+        if hotkey:
+            keys[name] = hotkey
+        else:
+            keys.pop(name, None)
+        save_config(self.config)
+        self._update_mic_effect_label()
+        self._apply_hotkeys()
+
+    @staticmethod
+    def _voice_title(name):
+        return "Normal voice" if name == "none" else f"{name.capitalize()} voice"
+
+    def _toggle_voice_from_hotkey(self, name):
+        # Runs on the listener thread. Pressing the key of the voice
+        # already on goes back to normal.
+        def toggle():
+            label = self._mic_effect_label(
+                "none" if self.config["mic_effect"] == name else name)
+            self.mic_effect_var.set(label)
+            self._on_mic_effect_change(label)
+        self.root.after(0, toggle)
+
+    def _on_toggle_hear_voice(self):
+        self.audio_engine.set_hear_voice(bool(self.hear_voice_checkbox.get()))
+        self._update_hear_voice_status()
+
+    def _update_hear_voice_status(self):
+        if not self.audio_engine.hear_voice:
+            self.hear_voice_status.grid_remove()
+            return
+        engine = self.audio_engine
+        if None in (engine.input_stream, engine.output_stream, engine.monitor_stream):
+            text, color = ("This needs a microphone, a virtual mic output and a separate "
+                           "headphones device, all connected."), COLOR_ERROR
+        else:
+            text, color = ("Your voice plays on the headphones device a moment late, even "
+                           "while muted. Wear headphones, or it will feed back."), COLOR_TEXT_DIM
+        self.hear_voice_status.configure(text=text, text_color=color)
+        self.hear_voice_status.grid()
+
     def _on_mic_effect_amount(self, value):
         self.config["mic_effect_amount"] = int(round(value))
         self._update_mic_effect_label()
@@ -172,19 +241,23 @@ class MicHotkeyMixin:
         self._save_config_soon()
 
     def _update_mic_effect_label(self):
-        """The slider means something different for pitch: semitones
-        either way from no shift, rather than how much of the effect."""
+        """The slider means something different for the pitch voices:
+        semitones, rather than how much of the effect. The key button
+        follows the chosen voice too."""
         amount = self.config["mic_effect_amount"]
-        if self.config.get("mic_effect") == "pitch":
-            semitones = pitch_semitones(amount / 100)
+        name = self.config.get("mic_effect")
+        hotkey = self.config["voice_hotkeys"].get(name)
+        self.voice_hotkey_button.configure(
+            text=f"Voice key: {hotkey}" if hotkey else "Set voice key")
+        if name in PITCH_EFFECTS:
+            semitones = pitch_semitones(amount / 100, name)
             self.mic_effect_label.configure(text=f"{semitones:+.0f}st")
         else:
             self.mic_effect_label.configure(text=f"{amount}%")
 
     def _apply_mic_effect(self):
         """What the effect does reaches the output device, which is what
-        other people hear. Monitoring plays the board's own clips, not
-        the mic, so there is nothing to change there."""
+        other people hear. "Hear yourself" copies it to the monitor."""
         self.audio_engine.set_mic_effect(
             self.config["mic_effect"], self.config["mic_effect_amount"] / 100,
         )
@@ -590,6 +663,8 @@ class MicHotkeyMixin:
             # by hand, which nobody means to set up.
             ("auto_ptt", "the chat app's talk key", self.config.get("auto_ptt_hotkey")),
         ]
+        candidates += [(name, self._voice_title(name), self.config["voice_hotkeys"].get(name))
+                       for name in MIC_EFFECTS]
         candidates += [(s, f"'{s['name']}'", s.get("hotkey")) for s in self.sounds]
         for obj, label, other in candidates:
             if obj is not skip and other and hotkey_keys(other) == keys:
@@ -625,6 +700,10 @@ class MicHotkeyMixin:
         prev_hotkey = self.config.get("prev_hotkey")
         if prev_hotkey and is_valid_hotkey(prev_hotkey):
             mapping[prev_hotkey] = self.play_previous
+        for name in MIC_EFFECTS:
+            voice_hotkey = self.config["voice_hotkeys"].get(name)
+            if voice_hotkey and is_valid_hotkey(voice_hotkey):
+                mapping[voice_hotkey] = (lambda n=name: self._toggle_voice_from_hotkey(n))
         mute_hotkey = self.config.get("mute_hotkey")
         if mute_hotkey and is_valid_hotkey(mute_hotkey):
             mapping[mute_hotkey] = self._toggle_mute_from_hotkey
