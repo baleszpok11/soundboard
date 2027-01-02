@@ -17,27 +17,7 @@ else:
     PORTAUDIO_ERROR = None
 import soundfile as sf
 
-
-_scipy_signal = None
-
-
-def scipy_signal():
-    """scipy.signal, imported the first time something filters rather
-    than at startup.
-
-    It is the largest single cost of starting the app - more than half
-    of the import time, and it drags in scipy.stats and scipy.interpolate
-    on the way, neither of which anything here uses - and nothing that
-    draws the window needs a filter. Nobody reaches it from the audio
-    callback without the engine having warmed it first: half a second
-    inside a callback is a dropout, so set_mic_effect() does the import
-    while the effect is being chosen.
-    """
-    global _scipy_signal
-    if _scipy_signal is None:
-        import scipy.signal
-        _scipy_signal = scipy.signal
-    return _scipy_signal
+from .filters import bandpass, highpass
 
 
 SAMPLE_RATE = 48000
@@ -72,9 +52,8 @@ STREAM_TIMEOUT_S = 2.0  # a running stream with no callbacks for this long is tr
 # Live mic effects. Only what can be done a block at a time belongs here;
 # anything that needs the whole clip stays in dsp.py and the editor.
 MIC_EFFECTS = ("none", "deep", "high", "radio", "telephone", "robot", "drive", "pitch")
-# The effects that shift pitch, and the ones that need scipy's filters.
+# The effects that shift pitch.
 PITCH_EFFECTS = ("deep", "high", "pitch")
-FILTER_EFFECTS = ("telephone", "radio")
 # Pitch: the slider's 0 to 1 spans this either way, with the middle at no
 # shift, so one control does up and down.
 MIC_PITCH_SEMITONES = 12.0
@@ -89,7 +68,6 @@ MIC_PITCH_WINDOW_S = 0.045
 # voice needs. Second order: enough to take it out, gentle enough that
 # nothing above it is coloured.
 MIC_HIGHPASS_HZ = 80.0
-MIC_HIGHPASS_ORDER = 2
 # The gate. Peak-based detection, because the start of a word has to open
 # it: an RMS over a block is already late. Held open after the last peak
 # so a word's tail is not cut, then let down over the release.
@@ -413,9 +391,8 @@ class _MicCleanup:
         self.highpass_on = True
         self._gain = 1.0
         self._hold_left = 0.0
-        self._sos = None
-        self._zi = None
-        self._channels = 0
+        self._filter = highpass(MIC_HIGHPASS_HZ, SAMPLE_RATE)
+        self._state = None
 
     def set(self, gate_on, threshold_db, highpass_on):
         """Caller holds the engine lock."""
@@ -432,24 +409,11 @@ class _MicCleanup:
     def _highpass(self, block):
         if not self.highpass_on:
             return block
-        # Without blocking for it: scipy is fetched in the background at
-        # startup, and the first blocks after launch go through unfiltered
-        # rather than making the callback wait half a second for it.
-        sig = _scipy_signal
-        if sig is None:
-            return block
-        channels = block.shape[1]
-        if self._sos is None or channels != self._channels:
-            self._sos = sig.butter(MIC_HIGHPASS_ORDER, MIC_HIGHPASS_HZ,
-                                   btype="high", fs=SAMPLE_RATE, output="sos")
-            self._channels = channels
+        if self._state is None or len(self._state) != block.shape[1]:
             # Settled on the first sample, so the filter does not thump
             # while it fills.
-            self._zi = (sig.sosfilt_zi(self._sos)[:, :, None] * block[0]).astype(np.float32)
-        out = np.empty_like(block)
-        for ch in range(channels):
-            out[:, ch], self._zi[:, :, ch] = sig.sosfilt(
-                self._sos, block[:, ch], zi=self._zi[:, :, ch])
+            self._state = self._filter.settled(block[0])
+        out, self._state = self._filter.run(block, self._state)
         return out
 
     def _gate(self, block):
@@ -558,9 +522,8 @@ class _MicEffectChain:
         self.amount = 0.0  # 0 to 1
         self._active = "none"  # what the state below belongs to
         self._mix = 0.0
-        self._zi = None
-        self._sos = None
-        self._channels = 0
+        self._phone = bandpass(*MIC_PHONE_BAND_HZ, SAMPLE_RATE)
+        self._state = None
         self._phase = 0
         self._pitch = None
 
@@ -597,8 +560,7 @@ class _MicEffectChain:
 
     def _swap(self, name):
         self._active = name
-        self._zi = None
-        self._sos = None
+        self._state = None
         self._phase = 0
         self._pitch = None
 
@@ -626,23 +588,13 @@ class _MicEffectChain:
         return self._pitch.process(block)
 
     def _telephone(self, block):
-        channels = block.shape[1]
-        sig = scipy_signal()
-        if self._sos is None or channels != self._channels:
-            low, high = MIC_PHONE_BAND_HZ
-            self._sos = sig.butter(4, [low, high], btype="band", fs=SAMPLE_RATE, output="sos")
-            self._channels = channels
-            self._zi = None
-        if self._zi is None:
-            if not len(block):
-                return block
-            # Start each section settled on the first sample, so the
-            # filter doesn't thump while it fills. (sections, 2, channels)
-            self._zi = (sig.sosfilt_zi(self._sos)[:, :, None] * block[0]).astype(np.float32)
-        out = np.empty_like(block)
-        for ch in range(channels):
-            out[:, ch], self._zi[:, :, ch] = sig.sosfilt(
-                self._sos, block[:, ch], zi=self._zi[:, :, ch])
+        if not len(block):
+            return block
+        if self._state is None or len(self._state) != block.shape[1]:
+            # Start settled on the first sample, so the filter doesn't
+            # thump while it fills.
+            self._state = self._phone.settled(block[0])
+        out, self._state = self._phone.run(block, self._state)
         return out
 
     def _robot(self, block):
@@ -988,11 +940,6 @@ class AudioEngine:
     def set_mic_effect(self, name, amount):
         """Change the live mic effect. Takes the lock so the callback
         never reads a half-applied change."""
-        if name in FILTER_EFFECTS:
-            # These filter. Import scipy here, on the
-            # thread that picked it, rather than leaving the callback to
-            # do it between two blocks.
-            scipy_signal()
         with self._lock:
             self.mic_effects.set(name, amount)
 
