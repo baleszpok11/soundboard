@@ -9,6 +9,7 @@ import customtkinter as ctk
 import yt_dlp
 import yt_dlp.version
 
+from .config import save_config
 from .downloader import (
     DOWNLOADER_STALE_DAYS,
     RELEASES_URL,
@@ -21,6 +22,7 @@ from .downloader import (
 )
 from .theme import (
     COLOR_ACCENT_TEXT,
+    COLOR_BG,
     COLOR_BORDER,
     COLOR_ERROR,
     COLOR_ON_ACCENT,
@@ -37,9 +39,14 @@ from .theme import (
 
 class DownloadMixin:
     """Download tab UI and its worker thread. Expects `root` from
-    Soundboard, and `_find_sound`/`_add_sound_entry` from SoundListMixin."""
+    Soundboard, `_find_sound`/`_add_sound_entry` from SoundListMixin and
+    the search panel from FreesoundMixin."""
 
-    def _build_download_tab(self, parent):
+    def _build_download_tab(self, tab):
+        # Scrolls, because a page of search results is taller than the
+        # window.
+        parent = ctk.CTkScrollableFrame(tab, fg_color=COLOR_BG)
+        parent.pack(fill="both", expand=True)
         frame = ctk.CTkFrame(parent, fg_color=COLOR_SURFACE)
         frame.pack(fill="x", padx=4, pady=4)
 
@@ -107,6 +114,8 @@ class DownloadMixin:
             anchor="w", justify="left",
         )).pack(fill="x", padx=8, pady=(0, 8))
 
+        self._build_freesound_panel(parent)
+
         ctk.CTkLabel(
             parent,
             text=(
@@ -132,6 +141,14 @@ class DownloadMixin:
         except ValueError as e:
             self.download_status.configure(text=str(e), text_color=COLOR_ERROR)
             return
+        self._begin_download(url, start, end)
+
+    def _begin_download(self, url, start=None, end=None, credit=None):
+        """Fetch one link onto the board. `credit` is the title, author
+        and licence to keep with it, when they are known. Returns whether
+        it started: one download runs at a time."""
+        if self._download_cancel is not None:
+            return False
         self.download_update_button.pack_forget()
         self.download_button.configure(state="disabled")
         self.download_cancel_button.configure(state="normal")
@@ -141,8 +158,9 @@ class DownloadMixin:
         self.download_status.configure(text="Starting download...", text_color=COLOR_TEXT)
         self._download_cancel = cancel = threading.Event()
         threading.Thread(
-            target=self._download_worker, args=(url, start, end, cancel), daemon=True
+            target=self._download_worker, args=(url, start, end, cancel, credit), daemon=True
         ).start()
+        return True
 
     def _cancel_download(self):
         if self._download_cancel is not None:
@@ -150,7 +168,7 @@ class DownloadMixin:
             self.download_cancel_button.configure(state="disabled")
             self.download_status.configure(text="Cancelling...", text_color=COLOR_TEXT)
 
-    def _download_worker(self, url, start, end, cancel):
+    def _download_worker(self, url, start, end, cancel, credit=None):
         def progress(fraction, text):
             self.root.after(0, lambda: self._on_download_progress(cancel, fraction, text))
 
@@ -173,6 +191,9 @@ class DownloadMixin:
         # Keep where it came from and how it was trimmed, so the same clip
         # can be rebuilt from a shared board file.
         source = source_for(url, start, end)
+        if credit:
+            source.update(credit)
+            title = credit["title"]
         self.root.after(0, lambda: self._on_download_done(path, title, source))
 
     def _on_download_progress(self, cancel, fraction, text):
@@ -191,8 +212,9 @@ class DownloadMixin:
             # Conversion can't be interrupted cleanly.
             self.download_cancel_button.configure(state="disabled")
 
-    def _finish_download(self):
+    def _finish_download(self, added=False):
         self._download_cancel = None
+        self._freesound_add_ended(added)
         self.download_button.configure(state="normal")
         self.download_cancel_button.pack_forget()
         self.download_progress.stop()
@@ -220,11 +242,18 @@ class DownloadMixin:
             self.download_update_button.pack(anchor="w", padx=8, pady=(0, 8), after=self.download_status)
 
     def _on_download_done(self, path, title, source=None):
-        self._finish_download()
-        for entry in (self.download_url_entry, self.download_start_entry, self.download_end_entry):
-            entry.delete(0, "end")
+        self._finish_download(added=True)
+        credited = bool(source and source.get("license"))
+        if not credited:  # a search result was added; what is typed here stays
+            for entry in (self.download_url_entry, self.download_start_entry, self.download_end_entry):
+                entry.delete(0, "end")
         existing = self._find_sound(path)
         if existing is not None:
+            if credited and not (existing.get("source") or {}).get("license"):
+                # It was added by its link, which says nothing of a licence.
+                existing["source"] = source
+                save_config(self.config)
+                self._refresh_sound_list()
             self.download_status.configure(
                 text=f"Already on your board as '{existing['name']}'.", text_color=COLOR_ACCENT_TEXT
             )

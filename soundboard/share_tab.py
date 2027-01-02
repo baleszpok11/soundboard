@@ -33,6 +33,7 @@ from .config import (
     unique_profile_name,
 )
 from .downloader import ClipUnavailable, fetch_clip
+from .freesound import short_credit
 from .theme import (
     COLOR_ACCENT_TEXT,
     COLOR_BORDER,
@@ -453,7 +454,9 @@ class ShareMixin:
         for profile in profiles:
             lines.append(f"{profile['name']}  ({len(profile['sounds'])} sound(s))")
             for sound in profile["sounds"]:
-                lines.append(f"    {sound.get('name', '?')}  <-  {sound['source']['url']}")
+                credit = short_credit(sound["source"])
+                lines.append(f"    {sound.get('name', '?')}  <-  {sound['source']['url']}"
+                             + (f"  ({credit})" if credit else ""))
         self._set_import_preview("\n".join(lines))
         self.import_button.configure(state="normal")
         self.import_status.configure(
@@ -664,7 +667,7 @@ class ShareMixin:
             for key in ("fade_in", "fade_out", "crossfade"):
                 if sound.get(key):
                     entry[key] = sound[key]
-            if sound.get("source", {}).get("url"):
+            if bundle.keeps_source(sound.get("source")):
                 entry["source"] = dict(sound["source"])
             profile["sounds"].append(entry)
         save_config(self.config)

@@ -21,6 +21,7 @@ from .devices import DeviceMixin
 from .dialogs import ReportDialog, UpdateDialog, handle_exception, warn
 from .download_tab import DownloadMixin
 from .editor_tab import EditorMixin
+from .freesound_panel import FreesoundMixin
 from .mic_hotkeys import MicHotkeyMixin
 from .ptt import AutoPTT
 from .remote import RemoteMixin
@@ -56,8 +57,8 @@ from .tutorial import TutorialWindow
 SETTINGS_SHOW = "Settings"
 
 
-class Soundboard(DeviceMixin, MicHotkeyMixin, SoundListMixin, DownloadMixin, EditorMixin,
-                 ShareMixin, SpeechMixin, TrayMixin, RemoteMixin):
+class Soundboard(DeviceMixin, MicHotkeyMixin, SoundListMixin, DownloadMixin, FreesoundMixin,
+                 EditorMixin, ShareMixin, SpeechMixin, TrayMixin, RemoteMixin):
     def __init__(self, root):
         self.root = root
         self.root.title("Soundboard")

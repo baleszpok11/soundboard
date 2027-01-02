@@ -7,8 +7,9 @@ virtual audio cable.
 - `main.py` - entry point only (startup, error dialogs), at the repo root
 - `soundboard/` - everything else, imported with relative imports
   - `app.py` - the `Soundboard` window, built from mixins: `devices.py`,
-    `mic_hotkeys.py`, `sound_list.py`, `download_tab.py`, `editor_tab.py`,
-    `tts_tab.py`
+    `mic_hotkeys.py`, `sound_list.py`, `download_tab.py`,
+    `freesound_panel.py` (the search half of the Download tab),
+    `editor_tab.py`, `tts_tab.py`
   - Support modules: `audio_engine.py`, `dsp.py` (offline clip processing
     for the editor: effects, phase vocoder), `filters.py` (the recursive
     filters, numpy only), `hotkeys.py` (listener and
@@ -275,6 +276,15 @@ virtual audio cable.
   member is read by the name the manifest gives and written under its
   basename into Sounds/, and read() refuses a clip or a total past the
   caps in bundle.py
+- Freesound: freesound.py talks to the API, freesound_panel.py is its UI.
+  Each person pastes their own key (config "freesound_key"); never ship
+  one. Only the search sends it, as an unredirected header. A result is
+  downloaded from its page URL through fetch_clip(), so a shared board
+  needs no key to import. Licence, author and title live inside the
+  sound's "source" beside the "url", because every format and every older
+  version already copies "source" whole. A clip saved from the editor
+  keeps them with "page" instead of "url" and "edited" set: it still owes
+  the credit, but the link would rebuild the original, not the edit
 - Backups: backups.py copies the config into Backups/ beside it, once a
   day at startup (backup_daily) and on demand, keeping KEEP of them.
   Restoring lives in share_tab because it is the one thing here that can

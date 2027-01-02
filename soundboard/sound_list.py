@@ -43,6 +43,7 @@ from .dialogs import (
 )
 from .dsp import match_gain, measure_file
 from .flow_row import FlowRow
+from .freesound import full_credit, license_name
 from .virtual_list import VirtualList
 from .theme import (
     CARD_BORDER,
@@ -832,6 +833,10 @@ class SoundListMixin:
         plays = int(sound.get("plays") or 0)
         if plays:
             meta.append(f"{plays} play" + ("" if plays == 1 else "s"))
+        # The licence alone: this line is what pushes a row's buttons off
+        # a narrow window. Credit... in the menu has the rest.
+        if full_credit(sound.get("source")):
+            meta.append(license_name(sound["source"]["license"]))
         if missing:
             meta.append("file missing")
         slot["meta"].configure(
@@ -929,6 +934,8 @@ class SoundListMixin:
         menu.add_command(label="Fades...", command=lambda: self.set_fades(index))
         menu.add_command(label="Re-measure loudness",
                          command=lambda: self.remeasure_sound(index))
+        if full_credit(sound.get("source")):
+            menu.add_command(label="Credit...", command=lambda: self.show_credit(sound))
         menu.add_command(label="Rename...", command=lambda: self.rename_sound(index))
         menu.add_command(label="Add clips...", command=lambda: self.add_clips_to_group(index))
         paths = sound_paths(sound)
@@ -956,6 +963,13 @@ class SoundListMixin:
             menu.tk_popup(x, y)
         finally:
             menu.grab_release()
+
+    def show_credit(self, sound):
+        """Who made a licensed clip, as a line ready to paste."""
+        credit = full_credit(sound.get("source"))
+        if ask_yes_no(self.root, "Credit", f"{credit}\n\nCopy this line?"):
+            self.root.clipboard_clear()
+            self.root.clipboard_append(credit)
 
     def _set_loop(self, index, loop):
         sound = self.sounds[index]
