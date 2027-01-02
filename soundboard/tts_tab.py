@@ -8,6 +8,7 @@ and "Hear soundboard" all apply to it.
 """
 
 import os
+import shutil
 import threading
 
 import customtkinter as ctk
@@ -148,7 +149,7 @@ class SpeechMixin:
                 ensure_sounds_dir()
                 name = text[:NAME_LENGTH].strip() or "Speech"
                 dest = unique_path(os.path.join(SOUNDS_DIR, sanitize_filename(name + ".wav")))
-                os.replace(path, dest)
+                shutil.move(path, dest)  # temp may be on another drive
                 path = None
                 self.root.after(0, self._tts_saved, name, dest)
             else:

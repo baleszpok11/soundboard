@@ -74,7 +74,8 @@ class Soundboard(DeviceMixin, MicHotkeyMixin, SoundListMixin, DownloadMixin, Fre
             warn(self.root, 
                 "Settings reset",
                 f"Your settings file could not be read ({e}), so Soundboard "
-                f"started with default settings.\n\nThe old file was kept as:\n{backup}",
+                f"started with default settings.\n\nThe old file was kept as:\n{backup}"
+                "\n\nAn earlier board can be restored under Import / Export, Backups.",
             )
             self.config = load_config()
         is_first_run = not os.path.exists(CONFIG_PATH)
@@ -94,6 +95,7 @@ class Soundboard(DeviceMixin, MicHotkeyMixin, SoundListMixin, DownloadMixin, Fre
         self.audio_engine.on_error = self._on_playback_error
         self.audio_engine.on_finished = self._on_clip_finished
         self._transport_key = None  # the entry Next and Previous step from
+        self._stop_count = 0  # Stop all presses, which cancel a waiting clip
         self.hotkey_listener = None
         # The sending half of the hotkeys: the chat app's own talk key,
         # held while a clip plays. Built before the settings panel, which

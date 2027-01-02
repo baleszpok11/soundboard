@@ -1312,7 +1312,85 @@ def removing_keeps_shared_files(board):
                 "kept a file that nothing plays any more")
 
 
+def redraw_keeps_scroll(board):
+    """A rename or favourite leaves the list where it was scrolled to;
+    a search starts at the top, and a shorter list is never scrolled past
+    its end."""
+    app = board.app
+    canvas = app.list_frame.canvas
+    yield
+    app.sounds[:] = [dict(app.sounds[0], name="S%03d" % i) for i in range(60)]
+    app._refresh_sound_list()
+    yield
+    canvas.yview_moveto(0.6)
+    yield
+    before = canvas.yview()[0]
+    app.set_favourite(len(app.sounds) - 10, True)
+    yield
+    board.check(abs(canvas.yview()[0] - before) < 0.02,
+                f"favouriting moved the list from {before:.2f} to {canvas.yview()[0]:.2f}")
+    canvas.yview_moveto(1.0)
+    yield
+    del app.sounds[5:]
+    app._refresh_sound_list()
+    yield
+    board.check(canvas.yview()[0] == 0.0, "a short list stayed scrolled past its end")
+    board.check(board.rows_on_screen, "the short list came up empty")  # has items
+    board.search("S0")
+    yield
+    board.check(canvas.yview()[0] == 0.0, "a search did not start at the top")
+
+
+def small_fixes(board):
+    """Play requests jump the preload queue, Stop all cancels a clip
+    waiting on the talk key, a web page cannot drive the remote control,
+    bad values in a shared file are dropped, and reports count sounds."""
+    import socket
+    from soundboard import board_file, bug_report, remote
+    from soundboard.audio_engine import AudioEngine
+    app = board.app
+
+    engine = AudioEngine.__new__(AudioEngine)
+    import itertools
+    import queue
+    engine._requests = queue.PriorityQueue()
+    engine._request_order = itertools.count()
+    engine.preload(["a", "b"])
+    engine.play("c")
+    order = [engine._requests.get()[2][0] for _ in range(3)]
+    board.check(order == ["c", "a", "b"], f"requests ran as {order}")
+
+    played = []
+    app.auto_ptt.begin = lambda: 100
+    app._start_with_ptt(lambda: played.append(1))
+    app.stop_all_sounds()
+    yield
+    board.check(not played, "Stop all did not cancel the waiting clip")
+    app._start_with_ptt(lambda: played.append(1))
+    yield
+    board.check(played == [1], "the clip never started")
+
+    got = []
+    server = remote.RemoteServer(lambda p: (got.append(p), {"ok": True})[1], port=_free_port())
+    server.start()
+    try:
+        with socket.create_connection(("127.0.0.1", server.port), 5) as sock:
+            sock.sendall(b'POST / HTTP/1.1\r\nHost: x\r\n\r\n{"command":"stop_all"}\n')
+            yield
+    finally:
+        server.stop()
+    board.check(not got, f"an HTTP request reached the board: {got}")
+
+    cleaned = board_file.clean_values(
+        {"name": 5, "volume": "loud", "loop": True, "fade_in": 1.5})
+    board.check(cleaned == {"loop": True, "fade_in": 1.5}, f"kept {cleaned}")
+    report = bug_report.environment(app.config)
+    board.check(f"Sounds on board: {len(app.sounds)}" in report, report)
+
+
 SCENARIOS = {
+    "redraw_keeps_scroll": redraw_keeps_scroll,
+    "small_fixes": small_fixes,
     "removing_keeps_shared_files": removing_keeps_shared_files,
     "board_opens": board_opens,
     "nothing_is_clipped": nothing_is_clipped,

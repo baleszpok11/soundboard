@@ -534,15 +534,21 @@ class MicHotkeyMixin:
         and the clip waits out the lead, because an app whose channel
         opens a moment late swallows the front of it otherwise."""
         lead_ms = self.auto_ptt.begin()
-        if lead_ms:
-            self.root.after(lead_ms, start)
-        else:
+        if not lead_ms:
             start()
+            return
+        stops = self._stop_count
+
+        def start_unless_stopped():
+            if stops == self._stop_count:  # no Stop all during the lead
+                start()
+        self.root.after(lead_ms, start_unless_stopped)
 
     def stop_all_sounds(self):
         """Everything's way out: the button, the hotkey and the remote.
         The key we are holding for the chat app goes with it, rather than
         staying down for the length of the tail after a panic stop."""
+        self._stop_count += 1
         self.audio_engine.stop_all()
         self.auto_ptt.release()
 

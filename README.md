@@ -567,7 +567,8 @@ socket directly.
 #### Writing your own client
 
 The channel is a TCP socket carrying one JSON object per line, and one
-JSON object back per line. Any language that can open a socket can use
+JSON object back per line. A line that does not start with `{`
+closes the connection after the error reply. Any language that can open a socket can use
 it:
 
 ```python

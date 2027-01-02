@@ -76,7 +76,8 @@ def environment(config=None, host_api=None):
     if config is not None:
         lines.append(f"- Input device: {config.get('input_device') or 'none'}")
         lines.append(f"- Output device: {config.get('output_device') or 'none'}")
-        lines.append(f"- Sounds on board: {len(config.get('sounds', []))}")
+        count = sum(len(p.get("sounds", [])) for p in config.get("profiles", []))
+        lines.append(f"- Sounds on board: {count}")
     return "\n".join(scrub(line) for line in lines)
 
 

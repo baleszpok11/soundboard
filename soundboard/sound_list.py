@@ -316,6 +316,7 @@ class SoundListMixin:
         self._drag_from = None
         self._playing_widgets = {}
         self._last_clip = {}  # group key -> the member that played last
+        self._showing = None  # what the list held at its last redraw
         self._refresh_sound_list()
         self._poll_playing()
 
@@ -532,9 +533,14 @@ class SoundListMixin:
                 else "No sounds yet. Click Add sound or use the Download tab."))
             if not self.empty_label.winfo_manager():
                 self.empty_label.place(relx=0.5, y=20, anchor="n")
-        # A shorter list can leave the view scrolled past its own end,
-        # which would come back as an empty board.
-        self.list_frame.scroll_to_top()
+        # A different list starts at its top. The same list redrawn - a
+        # rename, a favourite, a play count - stays where the user was.
+        showing = (self.config["active_profile"], self._search_text,
+                   self.config.get("sound_category"), self.config.get("sound_sort"),
+                   self.config["sound_view"])
+        if showing != self._showing:
+            self._showing = showing
+            self.list_frame.scroll_to_top()
         self._set_list_shape()
         self.list_frame.sync(force=True)
         if hasattr(self, "editor_sound_menu"):
