@@ -1287,7 +1287,33 @@ def settings_reach_the_bottom(board):
 settings_reach_the_bottom.geometry = "640x480+60+60"
 
 
+def removing_keeps_shared_files(board):
+    """Removing a sound with "delete file" leaves a file that another
+    profile still plays."""
+    import os
+    from soundboard import config, sound_list
+    app = board.app
+    yield
+    app.config["profiles"].append(
+        {"name": "Copy", "sounds": [dict(app.sounds[0])]})
+    shared = os.path.join(config.SOUNDS_DIR, app.sounds[0]["path"])
+    alone = os.path.join(config.SOUNDS_DIR, app.sounds[1]["path"])
+    real = sound_list.ask_yes_no_cancel
+    sound_list.ask_yes_no_cancel = lambda *a: True
+    try:
+        app.remove_sound(0)
+        app.remove_sound(0)
+    finally:
+        sound_list.ask_yes_no_cancel = real
+    yield
+    board.check(os.path.exists(shared),
+                "deleted a file another profile still plays")
+    board.check(not os.path.exists(alone),
+                "kept a file that nothing plays any more")
+
+
 SCENARIOS = {
+    "removing_keeps_shared_files": removing_keeps_shared_files,
     "board_opens": board_opens,
     "nothing_is_clipped": nothing_is_clipped,
     "settings_button": settings_button,

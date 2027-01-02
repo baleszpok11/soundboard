@@ -1509,14 +1509,15 @@ class SoundListMixin:
         sound = self.sounds[index]
         # Only offer to delete files the app owns that nothing else uses.
         # A group is several files, and any of them may be on the board
-        # under another entry.
+        # under another entry, in this profile or any other.
+        others = [resolve_sound_path(p)
+                  for profile in self.config["profiles"]
+                  for other in profile["sounds"] if other is not sound
+                  for p in sound_paths(other)]
         deletable = [
             path for path in (resolve_sound_path(p) for p in sound_paths(sound))
             if os.path.isfile(path) and same_file(os.path.dirname(path), SOUNDS_DIR)
-            and not any(
-                any(same_file(resolve_sound_path(p), path) for p in sound_paths(other))
-                for i, other in enumerate(self.sounds) if i != index
-            )
+            and not any(same_file(other, path) for other in others)
         ]
         delete_files = False
         if deletable:
