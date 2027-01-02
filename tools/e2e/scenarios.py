@@ -1027,6 +1027,40 @@ board_hotkeys.settings = {
 }
 
 
+def filters_hold_their_shape(board):
+    """The filters against a plain sample-by-sample loop, fed in uneven
+    blocks as the live mic is, and the two designs at known points."""
+    import numpy as np
+    from soundboard.filters import Filter, bandpass, highpass
+
+    sections = [(0.9, -1.7, 0.85, 1.0, -1.8, 0.83), (1.2, 0.3, -0.2, 1.0, 0.4, 0.1)]
+    data = np.random.default_rng(1).standard_normal((1500, 2))
+    wanted = data.copy()
+    for b0, b1, b2, _, a1, a2 in sections:
+        one = two = np.zeros(2)
+        for i, x in enumerate(wanted.copy()):
+            wanted[i] = y = b0 * x + one
+            one, two = b1 * x - a1 * y + two, b2 * x - a2 * y
+    design, state, got = Filter(sections), None, []
+    for block in np.split(data, [1, 128, 200, 1224]):
+        out, state = design.run(block, state)
+        got.append(out)
+    error = np.abs(np.concatenate(got) - wanted).max()
+    board.check(error < 1e-9, f"the filter is {error} away from the plain loop")
+
+    rate = 48000
+    impulse = np.zeros((rate, 1))
+    impulse[0] = 1.0
+    for name, design, points in (
+            ("high-pass", highpass(80, rate), {80: -3.01, 1000: 0.0, 20: -24.1}),
+            ("band-pass", bandpass(300, 3000, rate), {300: -3.01, 3000: -3.01, 950: 0.0})):
+        levels = 20 * np.log10(np.abs(np.fft.rfft(design.run(impulse)[0][:, 0])))
+        for hz, db in points.items():
+            board.check(abs(levels[hz] - db) < 0.1,
+                        f"the {name} is at {levels[hz]:.2f} dB at {hz} Hz, not {db}")
+    yield
+
+
 def settings_reach_the_bottom(board):
     """Every row of the settings panel can be scrolled into view (#170).
 
@@ -1074,5 +1108,6 @@ SCENARIOS = {
     "auto_push_to_talk": auto_push_to_talk,
     "live_voices": live_voices,
     "board_hotkeys": board_hotkeys,
+    "filters_hold_their_shape": filters_hold_their_shape,
     "settings_reach_the_bottom": settings_reach_the_bottom,
 }

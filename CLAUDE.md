@@ -10,7 +10,8 @@ virtual audio cable.
     `mic_hotkeys.py`, `sound_list.py`, `download_tab.py`, `editor_tab.py`,
     `tts_tab.py`
   - Support modules: `audio_engine.py`, `dsp.py` (offline clip processing
-    for the editor: filters, phase vocoder), `hotkeys.py` (listener and
+    for the editor: effects, phase vocoder), `filters.py` (the recursive
+    filters, numpy only), `hotkeys.py` (listener and
     platform quirks), `dialogs.py`, `downloader.py` (yt-dlp), `config.py`,
     `theme.py`, `tray.py`, `autostart.py`, `bug_report.py`,
     `virtual_list.py` (the board's scroller), `remote.py` (the local
@@ -63,13 +64,14 @@ virtual audio cable.
   A profile switch from a key is ignored while dialog_open(), because Tk
   runs callbacks under a message box and the answer would then apply to
   another profile
-- Startup: scipy.signal is over half the app's import time, and pulls in
-  scipy.stats and scipy.interpolate with it, while nothing that draws the
-  window filters anything. It is imported on first use through
-  audio_engine.scipy_signal() and warmed on a worker thread once the
-  window is up, so the editor's first effect does not stall on it.
-  Choosing the telephone mic effect imports it on the thread that chose
-  it: half a second inside the audio callback is a dropout
+- Filters: filters.py runs every recursive filter (mic high-pass, the
+  telephone band, the editor's EQ, K-weighting) in numpy. It replaced
+  scipy.signal, which was about 98 MB installed and half the import time
+  for four functions, so do not bring scipy back for one more. A cascade
+  is solved BLOCK samples at a time as matrix products with only the
+  state looped over, which is exact: it matches scipy to float32
+  rounding, and a live block costs less than it did. Filter objects hold
+  the design only, so the caller keeps the state between blocks
 - Editor DSP lives in dsp.py, not audio_engine.py: it works on a whole
   clip and can take a second, while the engine has to fill a block
   before the sound card asks again. Pitch and speed are separate there
@@ -177,10 +179,7 @@ virtual audio cable.
   clean first, then colour, or the gate chews the effect's own tail. The
   high-pass is second order at 80 Hz (rumble 17 dB down at 30, a low
   voice's fundamental barely touched) and is the one thing here that is
-  on by default; it reads _scipy_signal directly and passes audio
-  through untouched while that is still None, so the first blocks after
-  launch never wait half a second inside the callback for an import. The
-  gate detects on the block's peak, not its RMS, because the front of a
+  on by default. The gate detects on the block's peak, not its RMS, because the front of a
   word has to open it, holds after the last peak and then moves the gain
   at a fixed rate, so GATE_RELEASE_S is how long closing takes and it
   reaches silence rather than creeping at it
