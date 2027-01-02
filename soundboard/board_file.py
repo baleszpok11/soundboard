@@ -20,6 +20,21 @@ FORMAT_VERSION = 1
 SHARED_KEYS = ("name", "hotkey", "volume", "loop", "enabled")
 
 
+_SHARED_TYPES = {"name": str, "hotkey": str, "volume": (int, float),
+                 "loop": bool, "enabled": bool, "fade_in": (int, float),
+                 "fade_out": (int, float), "crossfade": (int, float)}
+
+
+def clean_values(entry):
+    """`entry` without the settings whose type is wrong. A shared file is
+    someone else's, and a name that is a number or a volume that is a
+    word would be saved to the board and break it at every start."""
+    return {key: value for key, value in entry.items()
+            if key not in _SHARED_TYPES
+            or (isinstance(value, _SHARED_TYPES[key])
+                and (_SHARED_TYPES[key] is bool or not isinstance(value, bool)))}
+
+
 class BoardFileError(ValueError):
     """The file isn't a board file, or is one this version can't read."""
 
@@ -79,8 +94,9 @@ def parse(text):
     for profile in profiles:
         if not isinstance(profile, dict):
             continue
-        sounds = [s for s in profile.get("sounds", [])
-                  if isinstance(s, dict) and is_shareable(s)]
+        sounds = [clean_values(s) for s in profile.get("sounds", [])
+                  if isinstance(s, dict) and isinstance(s.get("source"), dict)
+                  and isinstance(s["source"].get("url"), str) and is_shareable(s)]
         cleaned.append({"name": str(profile.get("name") or "Imported"), "sounds": sounds})
     if not cleaned:
         raise BoardFileError("This board file has no profiles in it.")

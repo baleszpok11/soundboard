@@ -154,6 +154,11 @@ class RemoteServer:
                     reply = self._answer(line)
                     stream.write(json.dumps(reply).encode("utf-8") + b"\n")
                     stream.flush()
+                    # Anything else is not a client of ours - a web page
+                    # posting here starts with an HTTP request line, and
+                    # must not get to the lines that follow it.
+                    if line.strip() and not line.lstrip().startswith(b"{"):
+                        return
         except OSError:
             return  # a client that goes away mid-command is not an error
         finally:

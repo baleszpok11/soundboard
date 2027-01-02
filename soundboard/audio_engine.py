@@ -1,6 +1,7 @@
 """Audio mixing: microphone plus triggered clips into the output device."""
 
 import collections
+import itertools
 import os
 import queue
 import threading
@@ -710,7 +711,10 @@ class AudioEngine:
         self._cache_lock = threading.Lock()
         # Decoding runs here, not in the caller: pynput's keyboard hook
         # blocks every keypress on the system until its callback returns.
-        self._requests = queue.Queue()
+        # A priority queue, so a sound asked for now does not wait behind
+        # the whole board being preloaded.
+        self._requests = queue.PriorityQueue()
+        self._request_order = itertools.count()  # keeps equal priorities in order
         threading.Thread(target=self._worker, daemon=True).start()
 
     @staticmethod
@@ -1252,16 +1256,19 @@ class AudioEngine:
         for stopping and restarting; it defaults to the file, which a
         board entry that can play several files overrides so all of them
         answer to the one entry. `local_only` is as for play_data()."""
-        self._requests.put((path, gain, True, loop, key, fades, local_only))
+        self._request(0, (path, gain, True, loop, key, fades, local_only))
 
     def preload(self, paths):
         """Decode files into the cache in the background."""
         for path in paths:
-            self._requests.put((path, 1.0, False, False, None, NO_FADES, False))
+            self._request(1, (path, 1.0, False, False, None, NO_FADES, False))
+
+    def _request(self, priority, job):
+        self._requests.put((priority, next(self._request_order), job))
 
     def _worker(self):
         while True:
-            path, gain, play, loop, key, fades, local_only = self._requests.get()
+            path, gain, play, loop, key, fades, local_only = self._requests.get()[2]
             try:
                 if play and self.output_stream is None and self.monitor_stream is None:
                     raise RuntimeError("No output device selected.")

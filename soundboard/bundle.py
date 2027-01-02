@@ -21,6 +21,7 @@ import json
 import os
 import zipfile
 
+from .board_file import clean_values
 from .config import sanitize_filename, sound_paths, unique_path
 
 FORMAT_KEY = "soundboard_bundle"
@@ -121,7 +122,7 @@ def _clean_entry(entry, names):
     files = [f for f in entry.get("files", []) if isinstance(f, str) and f in names]
     if not files:
         return None
-    clean = {key: entry[key] for key in SHARED_KEYS if key in entry}
+    clean = clean_values({key: entry[key] for key in SHARED_KEYS if key in entry})
     clean["files"] = files
     source = entry.get("source")
     if keeps_source(source):
