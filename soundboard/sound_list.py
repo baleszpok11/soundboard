@@ -164,13 +164,20 @@ class SoundListMixin:
         self._search_text = ""
         self._refresh_profile_menu()
         self._refresh_sound_list()
-        self._apply_hotkeys()
+        self._apply_hotkeys(restart=False)
         if self.config.get("match_levels"):
             self.measure_board()
         self.audio_engine.preload(
             resolve_sound_path(path) for s in self.sounds if s.get("enabled", True)
             for path in sound_paths(s)
         )
+
+    def step_profile(self, step):
+        """The next or previous profile, wrapping round."""
+        names = self._profile_names()
+        if len(names) > 1:
+            position = names.index(self.config["active_profile"])
+            self._switch_profile(names[(position + step) % len(names)])
 
     def _on_profile_change(self, name):
         if name != self.config["active_profile"]:
@@ -1155,6 +1162,20 @@ class SoundListMixin:
             self.audio_engine.stop_key(self._transport_key)
         self.play_sound(self.sounds[index])
         return True
+
+    def play_random(self):
+        """Any sound Next could land on, but not the one that played last
+        while there is another."""
+        sounds = [self.sounds[i] for i in self._playable_order()]
+        choices = [s for s in sounds if self._sound_key(s) != self._transport_key] or sounds
+        if choices:
+            self.play_sound(random.choice(choices))
+
+    def play_position(self, position):
+        """The sound at a place in the profile, counted from 1. One that
+        is switched off stays quiet, as it does for its own hotkey."""
+        if position <= len(self.sounds) and self.sounds[position - 1].get("enabled", True):
+            self.play_sound(self.sounds[position - 1])
 
     def play_previous(self):
         return self.play_next(-1)

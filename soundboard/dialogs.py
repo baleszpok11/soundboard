@@ -22,7 +22,12 @@ import customtkinter as ctk
 from . import bug_report
 from . import updater
 from .config import write_error_log
-from .hotkeys import MODIFIER_ORDER, hotkey_part_for_key, modifier_for_keysym
+from .hotkeys import (
+    MODIFIER_ORDER,
+    MouseButtonListener,
+    hotkey_part_for_key,
+    modifier_for_keysym,
+)
 from .theme import (
     COLOR_ACCENT_TEXT,
     COLOR_BORDER,
@@ -70,24 +75,46 @@ def _parent(window):
     return {}
 
 
+_open_boxes = 0
+
+
+def _box(show, window, title, message):
+    global _open_boxes
+    _open_boxes += 1
+    try:
+        return show(title, message, **_parent(window))
+    finally:
+        _open_boxes -= 1
+
+
+def dialog_open(window):
+    """Whether a message box or one of our modal dialogs is waiting for an
+    answer. Tk keeps running callbacks under one, so a global hotkey could
+    otherwise change what the question is about."""
+    try:
+        return bool(_open_boxes) or window.grab_current() is not None
+    except KeyError:
+        return True  # grabbed by a widget Tk made itself, such as a menu
+
+
 def info(window, title, message):
-    return messagebox.showinfo(title, message, **_parent(window))
+    return _box(messagebox.showinfo, window, title, message)
 
 
 def warn(window, title, message):
-    return messagebox.showwarning(title, message, **_parent(window))
+    return _box(messagebox.showwarning, window, title, message)
 
 
 def error(window, title, message):
-    return messagebox.showerror(title, message, **_parent(window))
+    return _box(messagebox.showerror, window, title, message)
 
 
 def ask_yes_no(window, title, message):
-    return messagebox.askyesno(title, message, **_parent(window))
+    return _box(messagebox.askyesno, window, title, message)
 
 
 def ask_yes_no_cancel(window, title, message):
-    return messagebox.askyesnocancel(title, message, **_parent(window))
+    return _box(messagebox.askyesnocancel, window, title, message)
 
 
 class TextDialog(ctk.CTkToplevel):
@@ -293,10 +320,13 @@ class VolumeDialog(ctk.CTkToplevel):
 
 class HotkeyDialog(ctk.CTkToplevel):
     """Records a hotkey by pressing it, or lets it be typed. `result` is the
-    hotkey text, "" to clear, or None when cancelled."""
+    hotkey text, "" to clear, or None when cancelled. `mouse` is whether a
+    mouse button will do."""
 
-    def __init__(self, parent, title, current):
+    def __init__(self, parent, title, current, mouse=True):
         super().__init__(parent)
+        self._allow_mouse = mouse
+        self._mouse = None
         self.title(title)
         self.configure(fg_color=COLOR_SURFACE)
         self.resizable(False, False)
@@ -346,8 +376,11 @@ class HotkeyDialog(ctk.CTkToplevel):
         self._held.clear()
         self.error.configure(text="")
         self.prompt.configure(
-            text="Press the key combination now (e.g. Ctrl+Alt+1).\nEsc stops recording; you can also type it below."
+            text="Press the key combination now (e.g. Ctrl+Alt+1)"
+            + (",\nor a middle or side mouse button." if self._allow_mouse else ".")
+            + "\nEsc stops recording; you can also type it below."
         )
+        self._listen_to_mouse()
         self.record_button.configure(state="disabled")
         self.focus_force()
         try:
@@ -359,9 +392,47 @@ class HotkeyDialog(ctk.CTkToplevel):
         if restore and self._recording:
             self._show(self._before)  # drop a half-pressed combo
         self._recording = False
+        self._stop_mouse()
         self._held.clear()
         self.prompt.configure(text="Hotkey (e.g. <ctrl>+<alt>+1). Leave empty to clear.")
         self.record_button.configure(state="normal")
+
+    def _listen_to_mouse(self):
+        """Through pynput rather than Tk's own button events, so what is
+        recorded is the button the hotkey will later see: Tk numbers the
+        side buttons differently per platform and version."""
+        if not self._allow_mouse or self._mouse is not None:
+            return
+        try:
+            self._mouse = MouseButtonListener(self._on_mouse_button)
+            self._mouse.start()
+        except Exception:
+            self._mouse = None  # keys still record, and it can be typed
+
+    def _stop_mouse(self):
+        if self._mouse is not None:
+            self._mouse.stop()
+            self._mouse = None
+
+    def _on_mouse_button(self, part, pressed):
+        # Runs on the listener thread.
+        if not pressed:
+            return
+        try:
+            self.after(0, self._record_mouse, part)
+        except (RuntimeError, tk.TclError):
+            pass  # closed in the meantime
+
+    def _record_mouse(self, part):
+        if self._recording:
+            self._show(self._combo(part))
+            self.error.configure(text="")
+            self._stop_recording()
+
+    def destroy(self):
+        self._recording = False
+        self._stop_mouse()
+        super().destroy()
 
     def _on_key_press(self, event):
         if not self._recording:

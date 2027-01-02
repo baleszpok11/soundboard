@@ -17,7 +17,7 @@ from .audio_engine import (
     pitch_semitones,
 )
 from .config import save_config
-from .dialogs import HotkeyDialog, ask_yes_no, error, warn
+from .dialogs import HotkeyDialog, ask_yes_no, dialog_open, error, warn
 from .flow_row import FlowRow
 from .hotkeys import (
     MACOS_INPUT_MONITORING_URL,
@@ -27,6 +27,7 @@ from .hotkeys import (
     is_valid_hotkey,
     pin_macos_keyboard_layout,
     request_hotkey_permission,
+    uses_mouse,
 )
 from .ptt import HOLD, MAX_LEAD_S, MAX_TAIL_S, TAP, key_sending_granted
 from .theme import (
@@ -44,6 +45,19 @@ from .theme import (
     font,
     wrap_to_width,
 )
+
+SOUND_POSITIONS = 10  # how many places on the board can have a key
+# Keys for the board rather than for one sound, so they are the same in
+# every profile. Config "board_hotkeys" maps the action to its key.
+BOARD_ACTIONS = {
+    "random": "Random sound",
+    "next_profile": "Next profile",
+    "prev_profile": "Previous profile",
+    **{f"sound_{n}": f"Sound {n}" for n in range(1, SOUND_POSITIONS + 1)},
+}
+# Back from a label to the action itself: _hotkey_owner compares owners by
+# identity.
+_ACTION_FOR_LABEL = {label: action for action, label in BOARD_ACTIONS.items()}
 
 
 class MicHotkeyMixin:
@@ -306,6 +320,68 @@ class MicHotkeyMixin:
         self.audio_engine.set_duck(
             duck_depth(amount) if self.config.get("duck_mic") else 0.0)
 
+    # -- keys for the board --------------------------------------------
+
+    def _build_board_hotkeys(self, frame, row):
+        ctk.CTkLabel(frame, text="Board keys:", text_color=COLOR_TEXT_DIM,
+                     font=font("small_bold")).grid(
+            row=row, column=0, sticky="w", padx=8, pady=6)
+        controls = FlowRow(frame, fg_color="transparent")
+        controls.grid(row=row, column=1, columnspan=2, sticky="ew", padx=8, pady=6)
+        flat = dict(fg_color=COLOR_ROW, hover_color=COLOR_ROW_HOVER, text_color=COLOR_TEXT,
+                    border_width=1, border_color=COLOR_BORDER)
+        self.board_hotkey_buttons = {}
+        for action in ("random", "next_profile", "prev_profile"):
+            self.board_hotkey_buttons[action] = controls.add(ctk.CTkButton(
+                controls, text="", command=lambda a=action: self.set_board_hotkey(a), **flat))
+        # One item, so the menu and its button stay on the same line.
+        position = ctk.CTkFrame(controls, fg_color="transparent")
+        self.position_var = ctk.StringVar(value=BOARD_ACTIONS["sound_1"])
+        ctk.CTkOptionMenu(
+            position, variable=self.position_var, width=110,
+            values=[BOARD_ACTIONS[f"sound_{n}"] for n in range(1, SOUND_POSITIONS + 1)],
+            command=lambda _label: self._update_board_hotkey_buttons(),
+            fg_color=COLOR_ROW, text_color=COLOR_TEXT,
+        ).pack(side="left")
+        self.position_hotkey_button = ctk.CTkButton(
+            position, text="",
+            command=lambda: self.set_board_hotkey(_ACTION_FOR_LABEL[self.position_var.get()]),
+            **flat)
+        self.position_hotkey_button.pack(side="left", padx=(6, 0))
+        controls.add(position)
+        self._update_board_hotkey_buttons()
+
+    def _update_board_hotkey_buttons(self):
+        keys = self.config["board_hotkeys"]
+        for action, button in self.board_hotkey_buttons.items():
+            label, hotkey = BOARD_ACTIONS[action], keys.get(action)
+            button.configure(text=f"{label}: {hotkey}" if hotkey else f"{label} key")
+        hotkey = keys.get(_ACTION_FOR_LABEL[self.position_var.get()])
+        self.position_hotkey_button.configure(text=f"Key: {hotkey}" if hotkey else "Set key")
+
+    def set_board_hotkey(self, action):
+        keys = self.config["board_hotkeys"]
+        hotkey = self._ask_hotkey(
+            f"{BOARD_ACTIONS[action]} hotkey", keys.get(action), owner=action)
+        if hotkey is None:
+            return
+        if hotkey:
+            keys[action] = hotkey
+        else:
+            keys.pop(action, None)
+        save_config(self.config)
+        self._update_board_hotkey_buttons()
+        self._apply_hotkeys()
+
+    def _run_board_action(self, action):
+        if action == "random":
+            self.play_random()
+        elif action.startswith("sound_"):
+            self.play_position(int(action.removeprefix("sound_")))
+        elif not dialog_open(self.root):
+            # "Delete this profile?" must not be answered about another.
+            self.step_profile(1 if action == "next_profile" else -1)
+
     # -- the chat app's own talk key ------------------------------------
 
     def _build_auto_ptt_controls(self, frame, row):
@@ -380,7 +456,8 @@ class MicHotkeyMixin:
 
     def set_auto_ptt_hotkey(self):
         hotkey = self._ask_hotkey(
-            "Chat app's talk key", self.config.get("auto_ptt_hotkey"), owner="auto_ptt")
+            "Chat app's talk key", self.config.get("auto_ptt_hotkey"), owner="auto_ptt",
+            mouse=False)
         if hotkey is None:
             return
         self.config["auto_ptt_hotkey"] = hotkey or None
@@ -593,15 +670,16 @@ class MicHotkeyMixin:
         hotkey = self.config.get("stop_hotkey")
         self.stop_hotkey_button.configure(text=f"Stop hotkey: {hotkey}" if hotkey else "Set stop hotkey")
 
-    def _ask_hotkey(self, title, current, owner):
+    def _ask_hotkey(self, title, current, owner, mouse=True):
         """Returns the new hotkey, "" to clear it, or None if cancelled or
-        invalid. `owner` is the sound dict or "stop" being edited."""
+        invalid. `owner` is the sound dict or "stop" being edited. `mouse`
+        is False for the key we send: ptt.py can only press keys."""
         # Pause global hotkeys so pressing an existing combo doesn't play it.
         if self.hotkey_listener is not None:
             self.hotkey_listener.stop()
             self.hotkey_listener = None
         try:
-            hotkey = HotkeyDialog(self.root, title, current).get()
+            hotkey = HotkeyDialog(self.root, title, current, mouse=mouse).get()
         finally:
             self._apply_hotkeys()
         if hotkey is None:
@@ -613,6 +691,9 @@ class MicHotkeyMixin:
                 "Invalid hotkey",
                 f"'{hotkey}' is not a valid hotkey. Use a format like <ctrl>+<alt>+1.",
             )
+            return None
+        if not mouse and uses_mouse(hotkey):
+            error(self.root, "Invalid hotkey", "This one has to be a key, not a mouse button.")
             return None
         other = self._hotkey_owner(hotkey, skip=owner)
         if other is not None:
@@ -665,6 +746,8 @@ class MicHotkeyMixin:
         ]
         candidates += [(name, self._voice_title(name), self.config["voice_hotkeys"].get(name))
                        for name in MIC_EFFECTS]
+        candidates += [(action, label, self.config["board_hotkeys"].get(action))
+                       for action, label in BOARD_ACTIONS.items()]
         candidates += [(s, f"'{s['name']}'", s.get("hotkey")) for s in self.sounds]
         for obj, label, other in candidates:
             if obj is not skip and other and hotkey_keys(other) == keys:
@@ -673,11 +756,10 @@ class MicHotkeyMixin:
 
     # -- registering hotkeys --------------------------------------------
 
-    def _apply_hotkeys(self):
-        if self.hotkey_listener is not None:
-            self.hotkey_listener.stop()
-            self.hotkey_listener = None
-
+    def _apply_hotkeys(self, restart=True):
+        """Register everything that has a key. restart=False keeps a
+        running listener and only swaps its hotkeys, for a switch of
+        profile, which can come from a key that is still held down."""
         mapping = {}
         for sound in self.sounds:
             if not sound.get("enabled", True):
@@ -704,12 +786,24 @@ class MicHotkeyMixin:
             voice_hotkey = self.config["voice_hotkeys"].get(name)
             if voice_hotkey and is_valid_hotkey(voice_hotkey):
                 mapping[voice_hotkey] = (lambda n=name: self._toggle_voice_from_hotkey(n))
+        for action in BOARD_ACTIONS:
+            board_hotkey = self.config["board_hotkeys"].get(action)
+            if board_hotkey and is_valid_hotkey(board_hotkey):
+                # The listener thread only hands it over.
+                mapping[board_hotkey] = (
+                    lambda a=action: self.root.after(0, self._run_board_action, a))
         mute_hotkey = self.config.get("mute_hotkey")
         if mute_hotkey and is_valid_hotkey(mute_hotkey):
             mapping[mute_hotkey] = self._toggle_mute_from_hotkey
         ptt_hotkey = self.config.get("ptt_hotkey")
         if not (self.config.get("push_to_talk") and ptt_hotkey and is_valid_hotkey(ptt_hotkey)):
             ptt_hotkey = None
+        if not restart and self.hotkey_listener is not None:
+            self.hotkey_listener.rebind(mapping)
+            return
+        if self.hotkey_listener is not None:
+            self.hotkey_listener.stop()
+            self.hotkey_listener = None
         self._ptt_held = False
 
         if mapping or ptt_hotkey:

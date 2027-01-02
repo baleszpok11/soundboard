@@ -197,6 +197,12 @@ def prepare_config(config):
         voice_hotkeys = {}
     config["voice_hotkeys"] = {name: key for name, key in voice_hotkeys.items()
                                if isinstance(key, str) and key}
+    # What the board does -> its key: see BOARD_ACTIONS in mic_hotkeys.py.
+    board_hotkeys = config.get("board_hotkeys")
+    if not isinstance(board_hotkeys, dict):
+        board_hotkeys = {}
+    config["board_hotkeys"] = {action: key for action, key in board_hotkeys.items()
+                               if isinstance(key, str) and key}
     # Mic cleanup. The gate is off by default - one set too high eats the
     # start of words, and that is not a surprise to hand anyone. The
     # high-pass is on: below its corner there is nothing a voice needs,
