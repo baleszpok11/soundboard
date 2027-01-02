@@ -1,11 +1,12 @@
-"""Global hotkey plumbing: key naming, the listener, and the macOS
-permission and keyboard layout quirks."""
+"""Global hotkey plumbing: key and mouse button naming, the listeners, and
+the macOS permission and keyboard layout quirks."""
 
 import contextlib
 import re
 import sys
 
 from pynput import keyboard as pynkeyboard
+from pynput import mouse as pynmouse
 
 MACOS_INPUT_MONITORING_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
 
@@ -35,6 +36,19 @@ NAMED_KEYSYMS = {
 HOTKEY_MODIFIERS = frozenset(
     {pynkeyboard.Key.ctrl, pynkeyboard.Key.alt, pynkeyboard.Key.shift, pynkeyboard.Key.cmd}
 )
+
+# pynput's button names (x1/x2 on Windows, button8/button9 on X11) mapped
+# to the hotkey part. The left and right buttons are left out on purpose:
+# a hotkey on either would fire on ordinary clicking.
+MOUSE_PARTS = {
+    "middle": "<mouse_middle>",
+    "x1": "<mouse_back>", "button8": "<mouse_back>",
+    "x2": "<mouse_forward>", "button9": "<mouse_forward>",
+}
+MOUSE_HOTKEY_PARTS = frozenset(MOUSE_PARTS.values())
+# macOS numbers the buttons, and pynput calls every one past the right
+# button "middle" there.
+MACOS_MOUSE_PARTS = {2: "<mouse_middle>", 3: "<mouse_back>", 4: "<mouse_forward>"}
 
 
 def hotkey_permission_granted():
@@ -131,38 +145,128 @@ def hotkey_part_for_key(keysym, keycode):
     return char.lower()
 
 
-def hotkey_keys(hotkey):
-    """The set of keys a hotkey text resolves to, or None if unparsable."""
-    try:
+def parse_hotkey(hotkey):
+    """The set of keys a hotkey text resolves to: pynput keys, plus one of
+    MOUSE_HOTKEY_PARTS when it ends in a mouse button, which takes
+    modifiers but no other key. Raises ValueError if unparsable."""
+    *rest, last = hotkey.split("+")
+    button = last.lower()
+    if button not in MOUSE_HOTKEY_PARTS:
         return frozenset(pynkeyboard.HotKey.parse(hotkey))
+    keys = frozenset(pynkeyboard.HotKey.parse("+".join(rest))) if rest else frozenset()
+    if not keys <= HOTKEY_MODIFIERS:
+        raise ValueError(hotkey)
+    return keys | {button}
+
+
+def hotkey_keys(hotkey):
+    """parse_hotkey(), or None if unparsable."""
+    try:
+        return parse_hotkey(hotkey)
     except ValueError:
         return None
 
 
 def is_valid_hotkey(hotkey):
-    try:
-        pynkeyboard.GlobalHotKeys({hotkey: lambda: None})
-    except ValueError:
-        return False
-    return True
+    return hotkey_keys(hotkey) is not None
+
+
+def uses_mouse(hotkey):
+    return bool((hotkey_keys(hotkey) or frozenset()) & MOUSE_HOTKEY_PARTS)
+
+
+class MouseButtonListener(pynmouse.Listener):
+    """Calls on_button(part, pressed) for the mouse buttons a hotkey can
+    use, on the listener thread."""
+
+    def __init__(self, on_button):
+        self._on_button = on_button
+        self._macos_number = None
+        super().__init__(on_click=self._clicked)
+
+    def _handle_message(self, *args):
+        if sys.platform == "darwin":
+            import Quartz
+            self._macos_number = Quartz.CGEventGetIntegerValueField(
+                args[2], Quartz.kCGMouseEventButtonNumber)
+        return super()._handle_message(*args)
+
+    def _clicked(self, x, y, button, pressed, injected):
+        if sys.platform == "darwin":
+            part = MACOS_MOUSE_PARTS.get(self._macos_number)
+        else:
+            part = MOUSE_PARTS.get(button.name)
+        if part and not injected:
+            self._on_button(part, pressed)
 
 
 class HotkeyListener(pynkeyboard.GlobalHotKeys):
     """GlobalHotKeys that only fires a hotkey when exactly its modifiers are
     held (pynput alone also fires <alt>+1 for Ctrl+Alt+1), and reports while
-    a key combination is held (push-to-talk). Callbacks run on the listener
-    thread."""
+    a key combination is held (push-to-talk). Mouse buttons come from a
+    second listener, started only while a hotkey uses one: on Windows it
+    is a hook that every mouse movement passes through. Callbacks run on
+    the listener threads."""
 
     def __init__(self, hotkeys, hold_hotkey=None, on_hold=None):
         self._pressed = set()
-        exact = {
-            text: self._when_modifiers(frozenset(pynkeyboard.HotKey.parse(text)) & HOTKEY_MODIFIERS, action)
-            for text, action in hotkeys.items()
-        }
-        super().__init__(exact)
-        self._hold_keys = frozenset(pynkeyboard.HotKey.parse(hold_hotkey)) if hold_hotkey else frozenset()
+        self._mouse = None
+        super().__init__({})
+        self._hold_keys = parse_hotkey(hold_hotkey) if hold_hotkey else frozenset()
         self._on_hold = on_hold
         self._holding = False
+        self._bind(hotkeys)
+
+    def _bind(self, hotkeys):
+        bound, keys_used = [], set(self._hold_keys)
+        for text, action in hotkeys.items():
+            keys = parse_hotkey(text)
+            keys_used |= keys
+            hotkey = pynkeyboard.HotKey(
+                keys, self._when_modifiers(keys & HOTKEY_MODIFIERS, action))
+            hotkey._state = set(keys & set(self._pressed))
+            bound.append(hotkey)
+        self._hotkeys = bound
+        self._wants_mouse = bool(keys_used & MOUSE_HOTKEY_PARTS)
+
+    def rebind(self, hotkeys):
+        """Swap the hotkeys without restarting. A new listener would know
+        nothing of the keys already down: with Ctrl+Alt still held the next
+        press would do nothing, and a held key's auto-repeat would count as
+        a fresh press and fire again."""
+        self._bind(hotkeys)
+        self._sync_mouse()
+
+    def start(self):
+        super().start()
+        self._sync_mouse()
+
+    def stop(self):
+        self._wants_mouse = False
+        self._sync_mouse()
+        super().stop()
+
+    def _sync_mouse(self):
+        if self._wants_mouse and self._mouse is None:
+            self._mouse = MouseButtonListener(self._on_mouse_button)
+            self._mouse.start()
+        elif not self._wants_mouse and self._mouse is not None:
+            self._mouse.stop()
+            self._mouse = None
+            self._pressed -= MOUSE_HOTKEY_PARTS  # nobody will see them released
+
+    def _on_mouse_button(self, part, pressed):
+        if pressed:
+            self._pressed.add(part)
+        else:
+            self._pressed.discard(part)
+        for hotkey in self._hotkeys:
+            if pressed:
+                hotkey.press(part)
+            else:
+                hotkey.release(part)
+        if self._hold_keys:
+            self._update_hold()
 
     def _when_modifiers(self, modifiers, action):
         def run():

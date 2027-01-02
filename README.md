@@ -295,7 +295,19 @@ button on the Soundboard tab, so the board itself keeps the window.
   while the app is unfocused. Press the key combination (e.g. Ctrl+Alt+1)
   and click Save; Esc stops recording so you can type it instead (e.g.
   `<ctrl>+<alt>+1`), and Clear removes it. Letter, number and symbol keys
-  need a modifier so they don't fire while you type.
+  need a modifier so they don't fire while you type. The middle and side
+  mouse buttons work too, with or without a modifier: press one while
+  recording, or type `<mouse_middle>`, `<mouse_back>` or
+  `<mouse_forward>`. Left and right are left alone. A hotkey is never
+  swallowed: the game or app you're in still gets the key as well.
+- **Board keys** in the settings belong to the board rather than to one
+  sound, so they work the same in every profile. **Random sound** plays
+  anything in the profile that's switched on, never the same one twice
+  running. **Next/Previous profile** switch boards. **Sound 1** to
+  **Sound 10** play whatever is at that place in the profile, in the order
+  Previous and Next follow, so sorting or searching doesn't change them.
+  For a random pick from a few particular clips, put them in one entry
+  with **Add clips...** and give that entry a hotkey.
 - "Play" to trigger a sound manually (works even if it's unchecked). A
   thin bar under the row (or tile) shows how far a playing sound has got,
   and a "Stop" button appears next to Play while it runs. "Stop" is also

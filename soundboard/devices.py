@@ -264,9 +264,10 @@ class DeviceMixin:
         self._build_stop_fade_controls(frame, 7)
         self._build_mic_controls(frame, 8)
         self._build_auto_ptt_controls(frame, 9)
-        self._build_startup_controls(frame, 10)
-        self._build_remote_controls(frame, 11)
-        self._build_appearance_controls(frame, 12)
+        self._build_board_hotkeys(frame, 10)
+        self._build_startup_controls(frame, 11)
+        self._build_remote_controls(frame, 12)
+        self._build_appearance_controls(frame, 13)
         return frame
 
     def _preview_device_names(self):

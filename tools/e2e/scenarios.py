@@ -7,6 +7,7 @@ Add one by writing the function and listing it in SCENARIOS.
 
 import json
 import socket
+import sys
 import threading
 
 import customtkinter as ctk
@@ -894,6 +895,138 @@ live_voices.settings = {"voice_hotkeys": {"deep": "<ctrl>+<f9>", "none": "<ctrl>
                                           "high": 7, "radio": ""}}
 
 
+def _x_input():
+    """Key and button events the way a real device makes them, or None
+    away from X11. pynput's own Controller will not do: the listener drops
+    what it marks as injected."""
+    if not sys.platform.startswith("linux"):
+        return None
+    from Xlib import X, XK, display
+    from Xlib.ext import xtest
+    connection = display.Display()
+
+    def send(what, down=True):
+        if isinstance(what, int):
+            kind, detail = (X.ButtonPress if down else X.ButtonRelease), what
+        else:
+            kind = X.KeyPress if down else X.KeyRelease
+            detail = connection.keysym_to_keycode(XK.string_to_keysym(what))
+        xtest.fake_input(connection, kind, detail)
+        connection.sync()
+    return send
+
+
+def board_hotkeys(board):
+    """Mouse buttons as hotkeys, and the keys for the board itself: random,
+    sound by number, next and previous profile."""
+    from soundboard import dialogs
+    from soundboard.hotkeys import is_valid_hotkey, uses_mouse
+
+    app = board.app
+    board.check(app.config["board_hotkeys"].keys() == {"random", "next_profile", "sound_2", "sound_9"},
+                f"the config kept bad board keys: {app.config['board_hotkeys']}")
+    for text in ("<mouse_back>", "<ctrl>+<alt>+<mouse_middle>", "<ctrl>+1", "<f9>"):
+        board.check(is_valid_hotkey(text), f"{text} is refused")
+    for text in ("", "a+<mouse_back>", "<mouse_left>", "+<mouse_back>", "<mouse_back>+a"):
+        board.check(not is_valid_hotkey(text), f"{text!r} is accepted")
+    board.check(app._hotkey_owner("<ctrl>+<mouse_forward>", skip=None) == "Sound 2",
+                "a board key is not seen as taken")
+
+    board.open_tab("Settings")
+    yield
+    app.settings_scroll._parent_canvas.yview_moveto(0.75)
+    yield
+    board.shot("board-keys")
+    edge = app.settings_panel.winfo_rootx() + app.settings_panel.winfo_width()
+    for widget in (*app.board_hotkey_buttons.values(), app.position_hotkey_button):
+        board.expect_visible(widget, f"'{widget.cget('text')}'")
+        board.expect_fits(widget, f"'{widget.cget('text')}'")
+        right = widget.winfo_rootx() + widget.winfo_width()
+        board.check(right <= edge, f"a board key button ends at {right}, past {edge}")
+
+    played = []
+    app.play_sound = lambda sound: played.append(sound["name"])
+    app.play_position(2)
+    board.check(played == ["Two"], f"sound 2 played {played}")
+    app.play_position(3)
+    app.play_position(9)
+    board.check(played == ["Two"], "a switched off or missing position played something")
+    app._transport_key = app._sound_key(app.sounds[0])
+    played.clear()
+    for _ in range(10):
+        app.play_random()
+    board.check(set(played) == {"Two"}, f"random repeated or played a disabled sound: {set(played)}")
+
+    send = _x_input()
+    if send is None:
+        return
+    listener = app.hotkey_listener
+    played.clear()
+    send(8), send(8, False)
+    yield
+    board.check(played == ["One"], f"the back button played {played}")
+    send(9), send(9, False)
+    yield
+    board.check(played == ["One"], "Ctrl+forward fired without Ctrl")
+    send("Control_L"), send(9), send(9, False), send(8), send(8, False)
+    yield
+    board.check(played == ["One", "Two"], f"with Ctrl held the buttons played {played}")
+
+    # Ctrl stays down across two switches, and the key repeats while held.
+    send("F7")
+    yield
+    send("F7"), send("F7")
+    yield
+    board.check(app.config["active_profile"] == "Second",
+                f"a held key switched to {app.config['active_profile']}")
+    send("F7", False), send("F7"), send("F7", False)
+    yield
+    board.check(app.config["active_profile"] == "Default",
+                "the second press with Ctrl still held did nothing")
+    board.check(app.hotkey_listener is listener, "switching restarted the listener")
+
+    dialogs._open_boxes = 1
+    send("F7"), send("F7", False)
+    yield
+    dialogs._open_boxes = 0
+    board.check(app.config["active_profile"] == "Default",
+                "the profile changed under an open message box")
+    send("Control_L", False)
+
+    # The recorder takes a button too, but not for the key we send.
+    dialog = dialogs.HotkeyDialog(app.root, "Set hotkey", None)
+    yield
+    yield
+    board.shot("recording")
+    send(9), send(9, False)
+    yield
+    board.check(dialog.entry.get() == "<mouse_forward>",
+                f"the recorder wrote {dialog.entry.get()!r}")
+    board.check(dialog._mouse is None, "the recorder is still listening")
+    dialog.destroy()
+    dialog = dialogs.HotkeyDialog(app.root, "Talk key", None, mouse=False)
+    yield
+    board.check(dialog._mouse is None, "the talk key recorder listens to the mouse")
+    dialog.destroy()
+    board.check(uses_mouse("<ctrl>+<mouse_back>") and not uses_mouse("<ctrl>+1"),
+                "uses_mouse is wrong")
+
+
+board_hotkeys.geometry = "640x480+60+60"
+board_hotkeys.settings = {
+    "board_hotkeys": {"random": "<f6>", "next_profile": "<ctrl>+<f7>",
+                      "sound_2": "<ctrl>+<mouse_forward>", "sound_9": "<f5>",
+                      "prev_profile": 7, "sound_1": ""},
+    "profiles": [
+        {"name": "Default", "sounds": [
+            {"name": "One", "path": "airhorn.wav", "hotkey": "<mouse_back>"},
+            {"name": "Two", "path": "boing.wav"},
+            {"name": "Off", "path": "laugh.wav", "enabled": False}]},
+        {"name": "Second", "sounds": []},
+        ],
+}
+
+
 def filters_hold_their_shape(board):
     """The filters against a plain sample-by-sample loop, fed in uneven
     blocks as the live mic is, and the two designs at known points."""
@@ -974,6 +1107,7 @@ SCENARIOS = {
     "monitor_volume": monitor_volume,
     "auto_push_to_talk": auto_push_to_talk,
     "live_voices": live_voices,
+    "board_hotkeys": board_hotkeys,
     "filters_hold_their_shape": filters_hold_their_shape,
     "settings_reach_the_bottom": settings_reach_the_bottom,
 }
